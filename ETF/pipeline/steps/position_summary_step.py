@@ -61,7 +61,8 @@ class PositionSummaryStep(BaseStep):
             diffs = self._fetch_diffs(conn, all_codes, target_date)
             prices = self._fetch_prices(conn, target_date)
             hist_prices = self._fetch_historical_prices(conn, diffs)
-        positions, pnl_rows = self._compute(diffs, prices, hist_prices, target_date)
+            prev_active = self._fetch_prev_active(conn, target_date)
+        positions, pnl_rows = self._compute(diffs, prices, hist_prices, target_date, prev_active)
 
         if not positions:
             self.logger.warning("No positions computed for %s", target_date)
@@ -120,13 +121,42 @@ class PositionSummaryStep(BaseStep):
             for r in rows if r.close is not None
         }
 
+    @staticmethod
+    def _fetch_prev_active(conn, target_date: str) -> dict[tuple[str, str], bool]:
+        """每組 (etf_code, stock_code) 在 target_date 之前最新一列的 is_active。
+
+        用 ``data_date < target_date``（不是全表最新），同日重跑與依日期遞增回補結果一致。
+        """
+        rows = conn.execute(text("""
+            SELECT DISTINCT ON (etf_code, stock_code) etf_code, stock_code, is_active
+            FROM etf_position_summary
+            WHERE data_date < CAST(:d AS date)
+            ORDER BY etf_code, stock_code, data_date DESC
+        """), {"d": target_date})
+        return {(r.etf_code, r.stock_code): bool(r.is_active) for r in rows}
+
     def _compute(
         self,
         diffs: list[dict],
         prices: dict[str, float],
         hist_prices: dict[tuple[str, str], float],
         target_date: str,
+        prev_active: dict[tuple[str, str], bool] | None = None,
     ) -> tuple[list[dict], list[dict]]:
+        """以現金流法計算各部位與 ETF 彙總。
+
+        Args:
+            diffs: 近 MAX_HISTORY_DAYS 天的 etf_diff_logs 事件。
+            prices: target_date 收盤價。
+            hist_prices: (stock_code, 事件日) → 收盤價。
+            target_date: 計算日。
+            prev_active: (etf_code, stock_code) → data_date < target_date 最新一列的
+                is_active；值為 False 的出清部位不輸出。None 或缺鍵表示一律輸出。
+
+        Returns:
+            (position 列, etf_pnl_series 列)。
+        """
+        prev_active = prev_active or {}
         # 按 (etf_code, stock_code) 分組 diffs
         groups: dict[tuple, list[dict]] = defaultdict(list)
         for d in diffs:
@@ -178,8 +208,12 @@ class PositionSummaryStep(BaseStep):
                     entry_cost_sum += delta * ev_close
                     entry_shares_sum += delta
 
-            mv_now = curr_shares * close
             is_active = curr_shares > 0
+            # 已出清且前一列也是出清：該段出清已記錄過，不再每日重寫
+            if not is_active and prev_active.get((etf_code, stock_code)) is False:
+                continue
+
+            mv_now = curr_shares * close
             # 出清時 mv_now=0，pnl = -cost_basis（cost_basis 已含所有賣出回收）
             pnl = mv_now - cost_basis
             # 分母用 entry_cost_sum（總買入成本），避免 cost_basis 在出清後變負數導致 pnl_pct 失真
@@ -206,7 +240,8 @@ class PositionSummaryStep(BaseStep):
                 "curr_price": round(close, 4),
                 "curr_shares": int(curr_shares),
                 "is_active": is_active,
-                "exit_date": None if is_active else target_date,
+                # 出清日 = 使持股歸零的最後一筆事件日（不是執行日）
+                "exit_date": None if is_active else str(latest_ev["data_date"]),
                 "realized_pnl_pct": round(pnl_pct, 4) if not is_active else None,
             })
 

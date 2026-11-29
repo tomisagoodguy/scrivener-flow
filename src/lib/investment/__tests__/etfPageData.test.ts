@@ -78,7 +78,7 @@ import { unstable_cache } from 'next/cache';
 import { getServiceClient } from '@/lib/supabase/service';
 import { createClient } from '@/lib/supabase/server';
 import { fetchWeightHistory } from '@/lib/investment/weightHistoryData';
-import { getHoldings, getRankingHistory } from '@/lib/investment/etfPageData';
+import { getEtfDrilldownPageData, getHoldings, getRankingHistory } from '@/lib/investment/etfPageData';
 
 describe('getRankingHistory (etfPageData)', () => {
     beforeEach(() => jest.clearAllMocks());
@@ -212,5 +212,77 @@ describe('getHoldings (etfPageData) — margin_pct_rank', () => {
         expect(holdings.every(h => h.margin_pct_rank === null)).toBe(true);
         expect(spy).toHaveBeenCalled();
         spy.mockRestore();
+    });
+});
+
+describe('getEtfDrilldownPageData — positions across active and exited rows', () => {
+    type Row = Record<string, unknown>;
+
+    /** 依記錄的 eq/lte/gte/lt 條件篩選、依 order 排序、limit 截斷的假查詢。 */
+    function makeFilteringBuilder(rows: Row[]) {
+        const filters: ((r: Row) => boolean)[] = [];
+        let orderCol: string | null = null;
+        let ascending = true;
+        let limitN = Infinity;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const b: any = {};
+        b.select = () => b;
+        b.eq = (c: string, v: unknown) => { filters.push(r => r[c] === v); return b; };
+        b.lte = (c: string, v: string) => { filters.push(r => String(r[c]) <= v); return b; };
+        b.gte = (c: string, v: string) => { filters.push(r => String(r[c]) >= v); return b; };
+        b.lt = (c: string, v: string) => { filters.push(r => String(r[c]) < v); return b; };
+        b.in = () => b;
+        b.not = () => b;
+        b.order = (c: string, o?: { ascending?: boolean }) => { orderCol = c; ascending = o?.ascending ?? true; return b; };
+        b.limit = (n: number) => { limitN = n; return b; };
+        b.then = (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => {
+            let out = rows.filter(r => filters.every(f => f(r)));
+            if (orderCol) {
+                const col = orderCol;
+                out = [...out].sort((x, y) => (String(x[col]) < String(y[col]) ? -1 : 1) * (ascending ? 1 : -1));
+            }
+            return Promise.resolve({ data: out.slice(0, limitN), error: null }).then(ok, bad);
+        };
+        return b;
+    }
+
+    function pos(stock_code: string, data_date: string, is_active: boolean): Row {
+        return {
+            etf_code: '00981A', stock_code, data_date, is_active,
+            cost_basis: 1, mv_now: 0, pnl: 0, pnl_pct: 5, delta_days: 10, first_entry_date: '2026-01-02',
+            entry_price: 100, curr_price: 110, curr_shares: is_active ? 1000 : 0,
+            exit_date: is_active ? null : data_date, realized_pnl_pct: is_active ? null : 5,
+        };
+    }
+
+    async function load(rows: Row[], dataDate = '2026-11-27') {
+        (createClient as jest.Mock).mockResolvedValue({
+            from: (table: string) => makeFilteringBuilder(table === 'etf_position_summary' ? rows : []),
+        });
+        const { latestPositions } = await getEtfDrilldownPageData('00981A', dataDate);
+        return latestPositions;
+    }
+
+    it('still lists an exit row written 30 days before dataDate', async () => {
+        // 實際規模：約 50 檔持有中每日一列，單一 500 列查詢只涵蓋約 10 天
+        const active: Row[] = [];
+        for (let day = 13; day <= 27; day++) {
+            for (let s = 0; s < 50; s++) active.push(pos(`A${s}`, `2026-11-${day}`, true));
+        }
+        const result = await load([...active, pos('2454', '2026-10-28', false)]);
+        const exited = result.find(p => p.stock_code === '2454');
+        expect(exited).toMatchObject({ is_active: false, exit_date: '2026-10-28' });
+        expect(result).toHaveLength(51);
+    });
+
+    it('keeps only the newer row per stock (re-entered after exit)', async () => {
+        const result = await load([pos('2330', '2026-10-01', false), pos('2330', '2026-11-27', true)]);
+        expect(result).toHaveLength(1);
+        expect(result[0]).toMatchObject({ stock_code: '2330', data_date: '2026-11-27', is_active: true });
+    });
+
+    it('excludes an exit row older than 365 days', async () => {
+        const result = await load([pos('2330', '2026-11-27', true), pos('1101', '2025-11-26', false)]);
+        expect(result.map(p => p.stock_code)).toEqual(['2330']);
     });
 });

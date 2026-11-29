@@ -322,17 +322,33 @@ export interface EtfDrilldownPageData {
     prevDiffsForChart: DiffLog[];
 }
 
+/** 已出清部位的回看天數，對應 ETF/pipeline/steps/position_summary_step.py 的 MAX_HISTORY_DAYS。 */
+const EXITED_POSITION_WINDOW_DAYS = 365;
+
+/** `YYYY-MM-DD` 加減天數（UTC，避免時區造成差一天）。 */
+function shiftIsoDate(isoDate: string, days: number): string {
+    const d = new Date(`${isoDate}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+}
+
 export async function getEtfDrilldownPageData(etfCode: string, dataDate: string | null): Promise<EtfDrilldownPageData> {
     const supabase = await createClient();
-    const [pnlResult, positionsResult, todayDiffsResult, prevDateResult] = await Promise.all([
+    const positionCols = 'stock_code, data_date, cost_basis, mv_now, pnl, pnl_pct, delta_days, first_entry_date, entry_price, curr_price, curr_shares, is_active, exit_date, realized_pnl_pct';
+    // 出清列只在轉為出清那天寫一次，需另查近 365 天（對應 pipeline MAX_HISTORY_DAYS）
+    const exitFloor = dataDate ? shiftIsoDate(dataDate, -EXITED_POSITION_WINDOW_DAYS) : '';
+    const [pnlResult, activeResult, exitedResult, todayDiffsResult, prevDateResult] = await Promise.all([
         supabase.from('etf_pnl_series').select('data_date, total_mv, total_cost, total_pnl, total_pnl_pct, total_shares').eq('etf_code', etfCode).order('data_date', { ascending: true }).limit(365),
-        supabase.from('etf_position_summary').select('stock_code, data_date, cost_basis, mv_now, pnl, pnl_pct, delta_days, first_entry_date, entry_price, curr_price, curr_shares, is_active, exit_date, realized_pnl_pct').eq('etf_code', etfCode).lte('data_date', dataDate ?? '').order('data_date', { ascending: false }).limit(500),
+        supabase.from('etf_position_summary').select(positionCols).eq('etf_code', etfCode).eq('is_active', true).lte('data_date', dataDate ?? '').order('data_date', { ascending: false }).limit(500),
+        supabase.from('etf_position_summary').select(positionCols).eq('etf_code', etfCode).eq('is_active', false).gte('data_date', exitFloor).lte('data_date', dataDate ?? '').order('data_date', { ascending: false }).limit(1000),
         supabase.from('etf_diff_logs').select('etf_code, data_date, stock_code, stock_name, change_type, diff_shares, curr_shares, prev_shares, prev_weight, curr_weight, diff_weight, is_significant').eq('etf_code', etfCode).eq('data_date', dataDate ?? '').order('diff_weight', { ascending: false }).limit(100),
         supabase.from('etf_diff_logs').select('data_date').eq('etf_code', etfCode).lt('data_date', dataDate ?? '').order('data_date', { ascending: false }).limit(1),
     ]);
 
+    const merged = [...(activeResult.data ?? []), ...(exitedResult.data ?? [])]
+        .sort((a, b) => (a.data_date < b.data_date ? 1 : a.data_date > b.data_date ? -1 : 0));
     const seen = new Set<string>();
-    const latestPositions: PositionItem[] = (positionsResult.data ?? [])
+    const latestPositions: PositionItem[] = merged
         .filter(p => !seen.has(p.stock_code) && !!seen.add(p.stock_code))
         .map(p => ({
             ...p,
