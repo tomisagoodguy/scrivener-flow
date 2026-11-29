@@ -17,6 +17,7 @@ paths:
 | `equity_weekly.yml` | 每週六 UTC 14:00 | `sync_equity_distribution.py` → `sync_stock_financials.py --days 14 --skip-broker --skip-revenue`（集保週排程） |
 | `factor_ic_monthly.yml` | 每月 1–5 日週一 UTC 15:00 | `compute_factor_ic.py` |
 | `fund_holdings_monthly.yml` | 每月 12、15 日 UTC 01:00 | `run_fund_holdings_sync.py`（SITCA 月報/季報） |
+| `db_maintenance.yml` | 每週六 UTC 22:00（台灣週日 06:00） | `reclaim_db_space.py`（空洞達 5 MB 且 20% 的表 VACUUM FULL；手動可選 dry-run） |
 
 Pipeline 需要的 GitHub Secrets：`SUPABASE_DB_URL`、`FINLAB_API_TOKEN`、`GOOGLE_GEMINI_API_KEY`、`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_CHANNEL_SECRET`。
 

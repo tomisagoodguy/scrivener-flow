@@ -1,0 +1,52 @@
+name: Weekly DB Space Reclaim
+
+on:
+  schedule:
+    # 台灣時間週日 06:00（UTC 週六 22:00），與所有 pipeline 排程至少相隔 6 小時
+    - cron: '0 22 * * 6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只量測、不重寫（dry-run）'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
+
+concurrency:
+  group: db-maintenance
+  cancel-in-progress: false
+
+jobs:
+  reclaim:
+    name: Reclaim table and index bloat
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      TZ: 'Asia/Taipei'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Reclaim space
+        run: |
+          FLAG=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then FLAG="--dry-run"; fi
+          uv run python ETF/scripts/reclaim_db_space.py $FLAG
