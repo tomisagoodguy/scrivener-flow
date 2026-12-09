@@ -30,6 +30,7 @@
 - [x] 5.3 [after: 5.1] `ETF/CLAUDE.md` 常見錯誤表新增一列：新增或修改 upsert 一律用 `conflict_update_clause`，禁止無條件 `DO UPDATE` 與 SET 內手寫 `NOW()`，並註明時間戳語意為最後內容變更時間（決策 3：時間戳改為 touch 欄位，語意變為最後內容變更時間）。驗證：派 fresh agent read-back，確認該列存在且與 `.claude/rules/etf-pipeline.md` 無衝突。
   - Read-back（2026-11-22，fresh Explore agent）：`ETF/CLAUDE.md:569` 該列存在、2 欄格式正確；`upsert_sql.py:11` 簽名相符；`ETF/CLAUDE.md` 其他段與 `.claude/rules/etf-pipeline.md` 無衝突說法。附帶指出 `backfill_stock_basic_info.py`、`compute_factor_ic.py`、`backfill_market_breadth.py` 仍無守門——屬 proposal Non-Goals（一次性／低頻腳本），不在本變更範圍。
 - [ ] 5.4 [after: 5.2] 上線後量測：合併後在 SQL Editor 執行 `select pg_stat_statements_reset();`，下一次日排程完成後查 `stock_broker_transactions`、`stock_prices_daily` upsert 的 `rows` 與 `wal_bytes`，與 CI log 的送出筆數比較（決策 5：以 SQL 字串測試 + 上線後實測驗證）。驗證：`rows` 低於送出筆數，數字記入本任務下方；並檢查 Supabase Observability 的 Disk IO % Remaining 趨勢。
+  - 基準（2026-11-22 05:33 UTC，新程式 push 於 05:29 UTC、尚無排程跑過；pg_stat_statements 未 reset，stats_reset=2026-01-06，改用差值量測）：`pg_stat_user_tables.n_tup_upd` stock_broker_transactions=7,361,627、stock_prices_daily=8,785,488、sector_strength_stocks=128,176、etf_stock_overlap=41,796、bare_k_snapshots=626；pg_stat_statements broker upsert wal_bytes=11,045,521,928（calls 6,531,581）、stock_prices_daily upsert wal_bytes=436,087,491（calls 1,019）；`pg_stat_wal.wal_bytes`=25,237,225,487。下次排程後以同查詢相減，n_tup_upd 增量應遠低於 CI log 送出筆數。
 
 ## 6. verify 警告後續
 
