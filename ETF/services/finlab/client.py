@@ -13,6 +13,45 @@ from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
+_CI_REAUTH_HINT = (
+    "請在本機執行 `python -m finlab login` 後再執行 `python -m finlab token --env`，"
+    "更新 GitHub Secrets 的 FINLAB_REFRESH_TOKEN / FINLAB_SESSION_ID / FINLAB_API_KEY"
+)
+
+
+def _is_ci() -> bool:
+    """是否在 CI（GitHub Actions 等會設定 CI=true）中執行。"""
+    return os.getenv("CI", "").lower() in ("true", "1")
+
+
+def login_finlab() -> bool:
+    """登入 FinLab；CI 中憑證失效時立即失敗，不進入瀏覽器登入等待。
+
+    ``finlab.login()`` 在 refresh token 被拒時會改走瀏覽器登入並等待約 5 分鐘，
+    CI 沒有瀏覽器，只會白等後逾時。因此 CI 中先用 ``finlab.auth.get_id_token()``
+    以環境變數憑證換取 id_token，換不到就直接回傳 False。
+
+    Returns:
+        登入成功為 True，否則 False（錯誤已寫入 log）。
+    """
+    if _is_ci():
+        try:
+            from finlab import auth as finlab_auth
+
+            id_token = finlab_auth.get_id_token()
+        except Exception as e:
+            logger.error(f"Finlab 憑證檢查失敗（CI 不嘗試瀏覽器登入）：{e}。{_CI_REAUTH_HINT}")
+            return False
+        if not id_token:
+            logger.error(f"Finlab 憑證失效或未設定（CI 不嘗試瀏覽器登入）。{_CI_REAUTH_HINT}")
+            return False
+    try:
+        finlab.login()
+        return True
+    except Exception as e:
+        logger.error(f"Finlab login failed: {e}")
+        return False
+
 
 class FinlabClient:
     """
@@ -70,13 +109,8 @@ class FinlabClient:
         """登入 Finlab API"""
         if self._logged_in:
             return True
-        try:
-            finlab.login()
-            self._logged_in = True
-            return True
-        except Exception as e:
-            logger.error(f"Finlab login failed: {e}")
-            return False
+        self._logged_in = login_finlab()
+        return self._logged_in
     
     def get_data(self, key: str) -> pd.DataFrame:
         """

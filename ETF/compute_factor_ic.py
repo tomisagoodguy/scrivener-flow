@@ -24,7 +24,6 @@ from dotenv import load_dotenv
 
 load_dotenv(project_root / ".env.local")
 
-import finlab
 import numpy as np
 import pandas as pd
 from finlab import data
@@ -59,13 +58,12 @@ def _get_engine():
 
 
 def _login_finlab() -> bool:
-    try:
-        finlab.login()
+    from ETF.services.finlab.client import login_finlab
+
+    ok = login_finlab()
+    if ok:
         logger.info("FinLab 登入成功")
-        return True
-    except Exception as e:
-        logger.error(f"FinLab 登入失敗: {e}")
-        return False
+    return ok
 
 
 def _compute_factors(close: pd.DataFrame, amt: pd.DataFrame, rev: pd.DataFrame,

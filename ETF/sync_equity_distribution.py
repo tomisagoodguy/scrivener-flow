@@ -19,12 +19,12 @@ sys.path.insert(0, str(project_root))
 
 load_dotenv(project_root / ".env.local")
 
-import finlab
 import pandas as pd
 from finlab import data
 from sqlalchemy import text
 
 from ETF.database.sql_storage import SQLStorage
+from ETF.services.finlab.client import login_finlab  # noqa: E402
 from ETF.database.upsert_sql import conflict_update_clause  # noqa: E402
 from ETF.utils.tdcc_schedule import (
     expected_tdcc_friday,
@@ -51,12 +51,7 @@ SHAREHOLDERS_RATE_LIMIT = 10_000
 
 
 def _login_finlab() -> bool:
-    try:
-        finlab.login()
-        return True
-    except Exception as e:
-        logger.error(f"FinLab 登入失敗：{e}")
-        return False
+    return login_finlab()
 
 
 def _fetch_inventory() -> pd.DataFrame:
