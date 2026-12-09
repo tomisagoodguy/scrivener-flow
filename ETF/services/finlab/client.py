@@ -14,8 +14,8 @@ from typing import Dict, Optional
 logger = logging.getLogger(__name__)
 
 _CI_REAUTH_HINT = (
-    "請在本機執行 `python -m finlab login` 後再執行 `python -m finlab token --env`，"
-    "更新 GitHub Secrets 的 FINLAB_REFRESH_TOKEN / FINLAB_SESSION_ID / FINLAB_API_KEY"
+    "請在本機 repo 根目錄執行 `pwsh scripts/refresh-finlab-secrets.ps1`，"
+    "重新登入並更新 GitHub Secrets 的 FINLAB_REFRESH_TOKEN / FINLAB_SESSION_ID / FINLAB_API_KEY"
 )
 
 

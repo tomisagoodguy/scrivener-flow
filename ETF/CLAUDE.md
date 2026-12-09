@@ -224,6 +224,8 @@ STOCK_LINE_CHANNEL_ACCESS_TOKEN=  # LINE Bot（股票專用）
 STOCK_LINE_USER_ID=        # LINE 推送目標 User ID
 ```
 
+> CI 報「Finlab 憑證失效或未設定」：在本機執行 `pwsh scripts/refresh-finlab-secrets.ps1`（瀏覽器登入 → 自動更新三個 FINLAB_* Secrets）。
+
 ---
 
 ## 關鍵知識
