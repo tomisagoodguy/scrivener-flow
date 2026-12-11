@@ -6,7 +6,7 @@ import { ETF_REGISTRY, ETF_CODES } from '@/lib/investment/etfRegistry';
 import { ArrowLeftIcon, HistoryIcon } from 'lucide-react';
 import Link from 'next/link';
 import { HistoryTabs } from '@/components/features/investment/HistoryTabs';
-import { fetchAllRows } from '@/lib/supabase/fetchAllRows';
+import { aggregateOverlapTrend, fetchOverlapRows } from '@/lib/investment/overlapTrend';
 import { fetchWeightHistory } from '@/lib/investment/weightHistoryData';
 
 // ── 資料層 ────────────────────────────────────────────────────────────────────
@@ -72,50 +72,9 @@ const fetchTradingDayCount = unstable_cache(
     { revalidate: 3600 },
 );
 
-/** 跨 ETF 共識比例趨勢：分頁讀完 etf_stock_overlap 近 90 天後聚合 */
+/** 跨 ETF 共識比例趨勢：以 7 天視窗讀完 etf_stock_overlap 近 90 天後聚合（見 overlapTrend.ts） */
 const fetchOverlapTrend = unstable_cache(
-    async () => {
-        const supabase = getPublicClient();
-        const cutoffStr = windowStart();
-
-        type OverlapRow = { data_date: string; etf_count: number };
-        const data = await fetchAllRows<OverlapRow>('etf_stock_overlap', (from, to) =>
-            supabase
-                .from('etf_stock_overlap')
-                .select('data_date, etf_count')
-                .gte('data_date', cutoffStr)
-                .order('data_date', { ascending: true })
-                .order('stock_code', { ascending: true })
-                .range(from, to),
-        );
-
-        const byDate = new Map<string, { total: number; shared2: number; shared3: number; shared5: number; shared7: number }>();
-        for (const row of data) {
-            const d = row.data_date;
-            if (!byDate.has(d)) byDate.set(d, { total: 0, shared2: 0, shared3: 0, shared5: 0, shared7: 0 });
-            const entry = byDate.get(d)!;
-            entry.total++;
-            if (row.etf_count >= 2) entry.shared2++;
-            if (row.etf_count >= 3) entry.shared3++;
-            if (row.etf_count >= 5) entry.shared5++;
-            if (row.etf_count >= 7) entry.shared7++;
-        }
-
-        return Array.from(byDate.entries())
-            .sort(([a], [b]) => a.localeCompare(b))
-            .map(([date, v]) => ({
-                date,
-                total: v.total,
-                shared2: v.shared2,
-                shared3: v.shared3,
-                shared5: v.shared5,
-                shared7: v.shared7,
-                pct2: v.total > 0 ? Number(((v.shared2 / v.total) * 100).toFixed(1)) : 0,
-                pct3: v.total > 0 ? Number(((v.shared3 / v.total) * 100).toFixed(1)) : 0,
-                pct5: v.total > 0 ? Number(((v.shared5 / v.total) * 100).toFixed(1)) : 0,
-                pct7: v.total > 0 ? Number(((v.shared7 / v.total) * 100).toFixed(1)) : 0,
-            }));
-    },
+    async () => aggregateOverlapTrend(await fetchOverlapRows(getPublicClient(), windowStart())),
     ['overlap-trend-v2'],
     { revalidate: 3600 },
 );
