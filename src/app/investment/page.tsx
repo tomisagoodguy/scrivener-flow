@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 
 export const revalidate = 3600;
 import { InvestmentTabs } from '@/components/features/investment/InvestmentTabs';
@@ -29,7 +29,7 @@ import { getConsensusSignals } from '@/app/actions/getConsensusSignals';
 // ── 資料層 ──────────────────────────────────────────────────────────────────
 
 async function fetchConsensusData(): Promise<{ data: ConsensusRow[]; date: string }> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: latest } = await supabase
         .from('etf_stock_overlap')
@@ -75,7 +75,7 @@ async function fetchConsensusData(): Promise<{ data: ConsensusRow[]; date: strin
 }
 
 async function getAllDiffLogs(): Promise<DiffLog[]> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: logsData } = await supabase
         .from('etf_diff_logs')
@@ -105,7 +105,7 @@ async function getAllDiffLogs(): Promise<DiffLog[]> {
 }
 
 async function getCompareData(): Promise<{ etfs: EtfData[]; overlap: OverlapData } | null> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: dateRow } = await supabase
         .from('etf_holdings_snapshot')
@@ -198,7 +198,7 @@ async function getCompareData(): Promise<{ etfs: EtfData[]; overlap: OverlapData
 }
 
 async function fetchLatestSignals(): Promise<Record<string, { strength: 1 | 2 | 3; type: string }>> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
     const { data } = await supabase
         .from('etf_signals')
         .select('stock_code, signal_type, strength, data_date')

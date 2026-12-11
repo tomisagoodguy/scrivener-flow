@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import { ETF_REGISTRY } from '@/lib/investment/etfRegistry';
 import { PipelineMonitorClient, type EtfStatus, type OverallLevel } from './PipelineMonitorClient';
 
@@ -17,7 +17,7 @@ function countTradingDays(from: Date, to: Date): number {
 }
 
 export async function PipelineMonitor() {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: snapshotRows } = await supabase
         .from('etf_holdings_snapshot')

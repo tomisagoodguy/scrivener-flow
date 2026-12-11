@@ -1,8 +1,8 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 
 export async function fetchSectorCategoryMap(codes: string[]): Promise<Record<string, string>> {
     if (codes.length === 0) return {};
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: latestRow } = await supabase
         .from('sector_strength_stocks')

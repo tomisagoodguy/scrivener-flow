@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import { ETF_REGISTRY, ETF_CODES, EtfRegistryEntry } from '@/lib/investment/etfRegistry';
 
 export interface EtfOverviewStat {
@@ -98,7 +98,7 @@ export function buildOverviewStats(
  * （近 14 天 snapshot 約 8000 列、diff 約 1300 列，批次撈取會被靜默截斷）。
  */
 export async function getEtfOverviewStats(): Promise<EtfOverviewStat[]> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const aumPromise = supabase
         .from('etf_aum_series')
