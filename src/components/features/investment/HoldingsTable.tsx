@@ -51,6 +51,14 @@ export function HoldingsTable({ initialData }: HoldingsTableProps) {
 
     const { activeTopic, setTopic, clearTopic } = useTopicFilter();
 
+    // 主題篩選在前端做：頁面不讀 searchParams 才能被 ISR 快取（伺服器端不再依 ?topic= 過濾）
+    const displayData = useMemo(
+        () => activeTopic
+            ? filteredData.filter(h => (h.topics ?? []).some(t => t.topic_id === activeTopic))
+            : filteredData,
+        [filteredData, activeTopic],
+    );
+
     // 收集此 ETF 持股中出現的所有主題（供 filter 選單使用）
     const availableTopics = useMemo(() => {
         const seen = new Map<string, { short_name: string; color: string }>();
@@ -131,7 +139,7 @@ export function HoldingsTable({ initialData }: HoldingsTableProps) {
             <HoldingsSearchBar
                 searchTerm={searchTerm}
                 onSearchChange={setSearchTerm}
-                matchCount={filteredData.length}
+                matchCount={displayData.length}
             />
 
             {/* 主表格 */}
@@ -217,7 +225,7 @@ export function HoldingsTable({ initialData }: HoldingsTableProps) {
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                            {filteredData.map((item: Holding) => (
+                            {displayData.map((item: Holding) => (
                                 <HoldingRow
                                     key={item.stock_code}
                                     item={item}

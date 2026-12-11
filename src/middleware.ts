@@ -1,7 +1,46 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
+/** 完全不需要 session 的路徑：直接放行，不建 Supabase client、不打 Auth API */
+function isAlwaysPublicPath(pathname: string): boolean {
+    return (
+        pathname.startsWith('/_next') ||
+        pathname.startsWith('/api/auth') ||
+        pathname.startsWith('/api/weather') || // 天氣 API
+        pathname.startsWith('/api/line') || // LINE Webhook — 無 session，需公開
+        pathname.startsWith('/auth') ||
+        pathname.startsWith('/static') ||
+        pathname === '/favicon.ico' ||
+        pathname === '/robots.txt'
+    );
+}
+
+/** 投資監控頁公開開放（DB 層已開放 RLS 公開讀取） */
+function isInvestmentPublicPath(pathname: string): boolean {
+    return pathname.startsWith('/investment') || pathname.startsWith('/api/investment');
+}
+
+/** 是否帶有 Supabase auth cookie（sb-<ref>-auth-token，含分段 .0/.1） */
+function hasSupabaseAuthCookie(request: NextRequest): boolean {
+    return request.cookies.getAll().some(({ name }) => name.startsWith('sb-') && name.includes('-auth-token'));
+}
+
 export default async function proxy(request: NextRequest) {
+    const { pathname } = request.nextUrl;
+
+    // 公開路徑先判斷，避免每個請求都跑 getUser()（Vercel Fluid Active CPU 用量）
+    if (isAlwaysPublicPath(pathname)) {
+        return NextResponse.next();
+    }
+
+    const hasAuthCookie = hasSupabaseAuthCookie(request);
+
+    // 投資頁：未登入訪客（含爬蟲）沒有 session 可刷新，直接放行；
+    // 已登入者照常刷新 session，watch-list 等讀 cookies 的頁面才不會拿到過期 token
+    if (isInvestmentPublicPath(pathname) && !hasAuthCookie) {
+        return NextResponse.next();
+    }
+
     // 初始化 request headers
     const requestHeaders = new Headers(request.headers);
 
@@ -11,53 +50,40 @@ export default async function proxy(request: NextRequest) {
         },
     });
 
-    const supabase = createServerClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-        {
-            cookies: {
-                getAll() {
-                    return request.cookies.getAll();
-                },
-                setAll(cookiesToSet) {
-                    cookiesToSet.forEach(({ name, value, options }) => {
-                        request.cookies.set(name, value);
-                        response.cookies.set(name, value, options);
-                    });
-                },
-            },
-        }
-    );
-
-    // Refresh Session
-    // 使用 try-catch 捕捉 getUser 可能發生的 AuthApiError (如 Refresh Token 失效)
-    // 確保即使 Token 無效，程式也能繼續執行並正確將 user 設為 null
+    // 沒有 auth cookie 就不可能有 user，省掉建 client 與 Auth API 呼叫
     let user = null;
-    try {
-        const { data } = await supabase.auth.getUser();
-        user = data.user;
-    } catch (_e) {
-        // 發生錯誤視為未登入
-        // console.error('Middleware Auth Error:', e);
+    if (hasAuthCookie) {
+        const supabase = createServerClient(
+            process.env.NEXT_PUBLIC_SUPABASE_URL!,
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+            {
+                cookies: {
+                    getAll() {
+                        return request.cookies.getAll();
+                    },
+                    setAll(cookiesToSet) {
+                        cookiesToSet.forEach(({ name, value, options }) => {
+                            request.cookies.set(name, value);
+                            response.cookies.set(name, value, options);
+                        });
+                    },
+                },
+            }
+        );
+
+        // Refresh Session
+        // 使用 try-catch 捕捉 getUser 可能發生的 AuthApiError (如 Refresh Token 失效)
+        // 確保即使 Token 無效，程式也能繼續執行並正確將 user 設為 null
+        try {
+            const { data } = await supabase.auth.getUser();
+            user = data.user;
+        } catch (_e) {
+            // 發生錯誤視為未登入
+        }
     }
 
-    const { pathname } = request.nextUrl;
-
-    // Define Protected Routes - Allow specific paths
-    if (
-        pathname.startsWith('/_next') ||
-        pathname.startsWith('/api/auth') ||
-        pathname.startsWith('/api/weather') || // 加入天氣 API
-        pathname.startsWith('/api/line') || // LINE Webhook — 無 session，需公開
-        pathname.startsWith('/auth') ||
-        pathname.startsWith('/static') ||
-        pathname === '/favicon.ico'
-    ) {
-        return response;
-    }
-
-    // 投資監控頁公開開放（DB 層已開放 RLS 公開讀取）
-    if (pathname.startsWith('/investment') || pathname.startsWith('/api/investment')) {
+    // 已登入者的投資頁：session 已刷新，放行
+    if (isInvestmentPublicPath(pathname)) {
         return response;
     }
 
@@ -91,8 +117,9 @@ export const config = {
          * - _next/static (static files)
          * - _next/image (image optimization files)
          * - favicon.ico (favicon file)
+         * - robots.txt
          * - images/assets extensions
          */
-        '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
+        '/((?!_next/static|_next/image|favicon.ico|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
     ],
 };

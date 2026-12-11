@@ -1,6 +1,6 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import {
     computeDailyDiff,
     computeCumulativeDiff,
@@ -18,7 +18,7 @@ export type {
 } from '@/lib/investment/holdingsTrendUtils';
 
 export async function getHoldings5DayTrend(etfCode: string) {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: dateRows } = await supabase
         .from('etf_holdings_snapshot')

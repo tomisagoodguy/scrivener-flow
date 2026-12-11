@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import { ETF_CODES } from '@/lib/investment/etfRegistry';
 
 /**
@@ -24,7 +24,7 @@ export function filterActiveEtfCodes(codes: string[], presentCodes: Iterable<str
  * 避免 `.in()` 批次查詢被 PostgREST 1000 列上限靜默截斷而漏掉後段 code。
  */
 export async function getActiveEtfCodes(): Promise<string[]> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const presence = await Promise.all(
         ETF_CODES.map(async etfCode => {

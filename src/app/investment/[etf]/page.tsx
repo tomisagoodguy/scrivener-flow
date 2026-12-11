@@ -29,19 +29,18 @@ import { EtfMechanicsTab } from '@/components/features/investment/EtfMechanicsTa
 import { getActiveEtfCodes } from '@/lib/investment/activeEtfs';
 import { Holdings5DayTrend } from '@/components/features/Holdings5DayTrend';
 
+// 不讀 searchParams：讀了整頁會變成每次請求動態渲染，revalidate 失效（Vercel CPU 用量主因）
 export default async function InvestmentEtfDrilldownPage({
-    params, searchParams,
+    params,
 }: {
     params: Promise<{ etf: string }>;
-    searchParams: Promise<{ tab?: string; topic?: string }>;
 }) {
     const { etf } = await params;
-    const { topic } = await searchParams;
     if (!(ETF_CODES as string[]).includes(etf)) redirect('/investment');
 
     const etfCode = etf;
     const etfMeta = getEtfMeta(etfCode);
-    const { holdings, updatedAt, dataDate, meta } = await getHoldings(etfCode, topic ?? null);
+    const { holdings, updatedAt, dataDate, meta } = await getHoldings(etfCode);
 
     const [logs, rankingHistory, quantFilters, news, drilldown, trendData, activeCodes, mechanics] = await Promise.all([
         getDiffLogs(etfCode),
@@ -74,7 +73,7 @@ export default async function InvestmentEtfDrilldownPage({
                     </div>
                     <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">{etfMeta?.shortCode ?? etfCode} 持股明細</h1>
                     <p className="text-slate-500 dark:text-slate-400 mt-1">{etfMeta?.name} · {etfMeta?.manager} · 持股明細與異動紀錄</p>
-                    <div className="mt-3"><EtfSelector currentEtf={etfCode} mode="drilldown" activeCodes={activeCodes} /></div>
+                    <div className="mt-3"><React.Suspense fallback={<div className="h-9" />}><EtfSelector currentEtf={etfCode} mode="drilldown" activeCodes={activeCodes} /></React.Suspense></div>
                 </div>
                 <div className="flex items-center gap-3">
                     <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-4 py-2 rounded-full text-sm font-medium text-slate-700 dark:text-white">

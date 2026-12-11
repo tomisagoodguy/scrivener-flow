@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 
 export interface QuantFilter {
     momentum_60d: number | null;
@@ -21,7 +21,7 @@ export async function fetchQuantFiltersBatched(stockCodes: string[]): Promise<Re
 
 export async function fetchQuantFilters(stockCodes: string[]): Promise<Record<string, QuantFilter>> {
     if (stockCodes.length === 0) return {};
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: recentPriceData } = await supabase
         .from('stock_prices_daily')

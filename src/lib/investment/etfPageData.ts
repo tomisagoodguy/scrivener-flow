@@ -1,7 +1,6 @@
 import 'server-only';
 import { unstable_cache } from 'next/cache';
-import { createClient } from '@/lib/supabase/server';
-import { getServiceClient, getPublicClient } from '@/lib/supabase/service';
+import { getServiceClient, getPublicClient, getAnonReadClient } from '@/lib/supabase/service';
 import type { Holding, DiffLog } from '@/types/investment';
 import { getEtfMeta } from '@/lib/investment/etfRegistry';
 import { attachTopicsToHoldings, filterHoldingsByTopic, type TopicChip } from '@/lib/investment/topicUtils';
@@ -226,7 +225,7 @@ export async function getRankingHistory(etfCode: string): Promise<RankingHistory
 }
 
 export async function getEtfNews(etfCode: string): Promise<EtfNewsRow[]> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - 5);
     const { data } = await supabase
@@ -333,7 +332,7 @@ function shiftIsoDate(isoDate: string, days: number): string {
 }
 
 export async function getEtfDrilldownPageData(etfCode: string, dataDate: string | null): Promise<EtfDrilldownPageData> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
     const positionCols = 'stock_code, data_date, cost_basis, mv_now, pnl, pnl_pct, delta_days, first_entry_date, entry_price, curr_price, curr_shares, is_active, exit_date, realized_pnl_pct';
     // 出清列只在轉為出清那天寫一次，需另查近 365 天（對應 pipeline MAX_HISTORY_DAYS）
     const exitFloor = dataDate ? shiftIsoDate(dataDate, -EXITED_POSITION_WINDOW_DAYS) : '';

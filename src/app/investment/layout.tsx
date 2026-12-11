@@ -81,6 +81,7 @@ export default function InvestmentLayout({ children }: { children: React.ReactNo
                                     <Link
                                         key={item.href}
                                         href={item.href}
+                                        prefetch={false}
                                         className={`whitespace-nowrap px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 ${
                                             isActive
                                                 ? 'bg-blue-600/10 text-blue-600 dark:text-blue-400 border border-blue-500/20'
@@ -120,6 +121,7 @@ export default function InvestmentLayout({ children }: { children: React.ReactNo
                                                 <Link
                                                     key={item.href}
                                                     href={item.href}
+                                                    prefetch={false}
                                                     className={`block px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
                                                         isActive
                                                             ? 'text-blue-600 dark:text-blue-400 bg-blue-600/8'
@@ -162,6 +164,7 @@ export default function InvestmentLayout({ children }: { children: React.ReactNo
                                                 <Link
                                                     key={item.href}
                                                     href={item.href}
+                                                    prefetch={false}
                                                     className={`block px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
                                                         isActive
                                                             ? 'text-blue-600 dark:text-blue-400 bg-blue-600/8'
@@ -184,6 +187,7 @@ export default function InvestmentLayout({ children }: { children: React.ReactNo
                         {/* Back link */}
                         <Link
                             href="/cases"
+                            prefetch={false}
                             className="flex items-center gap-1.5 whitespace-nowrap text-xs px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 transition-all duration-200 font-semibold"
                         >
                             <ArrowLeftIcon size={12} />

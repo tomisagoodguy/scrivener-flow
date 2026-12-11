@@ -1,6 +1,6 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import type { ConsensusSignal } from '@/types';
 
 const FUND_STRATEGY_ID = 'fund_momentum';
@@ -29,7 +29,7 @@ interface StockInfoRow {
 }
 
 export async function getConsensusSignals(): Promise<{ signals: ConsensusSignal[]; date: string | null }> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const { data: latestRow } = await supabase
         .from('strategy_signals')

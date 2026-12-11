@@ -1,6 +1,6 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
 import { ETF_CODES, getEtfMeta } from '@/lib/investment/etfRegistry';
 import {
     buildDecompositionSeries,
@@ -65,7 +65,7 @@ function toMechanicsRow(raw: Record<string, unknown>): AumMechanicsRow {
 
 /** 深潛頁「市場機制」Tab：折溢價序列 + 配息記錄 + 拆解序列 + 聚合指標，一次回傳。 */
 export async function getEtfMechanics(etfCode: string): Promise<EtfMechanicsData> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const [aumRes, divRes] = await Promise.all([
         supabase
@@ -116,7 +116,7 @@ export async function getEtfMechanics(etfCode: string): Promise<EtfMechanicsData
 
 /** compare 頁：全部 registry ETF 的申購占成長比排行（讀時聚合，不預存）。 */
 export async function getAumGrowthRanking(): Promise<AumGrowthRankingRow[]> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     const allRows: AumMechanicsRow[] = [];
     for (let page = 0; ; page++) {

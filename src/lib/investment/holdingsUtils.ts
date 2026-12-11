@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient, type AnonReadClient } from '@/lib/supabase/service';
 import { Holding } from '@/types/investment';
 import { ETF_CODES } from '@/lib/investment/etfRegistry';
 
@@ -41,7 +41,7 @@ export async function selectDateWithFallback<T extends { price?: number | null }
 
 export async function getHoldingsForEtf(
     etfCode: string,
-    supabase: Awaited<ReturnType<typeof createClient>>,
+    supabase: AnonReadClient,
     canonicalDate?: string | null
 ) {
     if (canonicalDate) {
@@ -80,7 +80,7 @@ export async function getAllHoldings(): Promise<{
     byEtf: Record<string, Holding[]>;
     latestDate: string | null;
 }> {
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     // 取全局最新日期，強制所有 ETF 使用同一 canonical date，避免聚合視圖不一致
     const { data: latestRow } = await supabase

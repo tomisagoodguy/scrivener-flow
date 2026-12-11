@@ -70,12 +70,13 @@ const mockPublicClient = { from: () => makeChainBuilder([]) };
 jest.mock('@/lib/supabase/service', () => ({
     getServiceClient: jest.fn(),
     getPublicClient: jest.fn(() => mockPublicClient),
+    getAnonReadClient: jest.fn(),
 }));
 jest.mock('@/lib/supabase/server', () => ({ createClient: jest.fn() }));
 jest.mock('@/lib/investment/weightHistoryData', () => ({ fetchWeightHistory: jest.fn() }));
 
 import { unstable_cache } from 'next/cache';
-import { getServiceClient } from '@/lib/supabase/service';
+import { getServiceClient, getAnonReadClient } from '@/lib/supabase/service';
 import { createClient } from '@/lib/supabase/server';
 import { fetchWeightHistory } from '@/lib/investment/weightHistoryData';
 import { getEtfDrilldownPageData, getHoldings, getRankingHistory } from '@/lib/investment/etfPageData';
@@ -256,10 +257,12 @@ describe('getEtfDrilldownPageData — positions across active and exited rows', 
     }
 
     async function load(rows: Row[], dataDate = '2026-11-27') {
-        (createClient as jest.Mock).mockResolvedValue({
+        // 公開資料走不讀 cookies 的 anon client，頁面才能被 ISR 快取
+        (getAnonReadClient as jest.Mock).mockReturnValue({
             from: (table: string) => makeFilteringBuilder(table === 'etf_position_summary' ? rows : []),
         });
         const { latestPositions } = await getEtfDrilldownPageData('00981A', dataDate);
+        expect(createClient).not.toHaveBeenCalled();
         return latestPositions;
     }
 
