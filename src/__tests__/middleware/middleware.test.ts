@@ -18,12 +18,17 @@ import proxy from '@/middleware';
 
 const AUTH_COOKIE = 'sb-abcdefgh-auth-token';
 
-function makeRequest(pathname: string, cookieNames: string[] = []): NextRequest {
+const META_AI_UA =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36 (compatible; meta-externalagent/1.1)';
+
+function makeRequest(pathname: string, cookieNames: string[] = [], userAgent?: string): NextRequest {
     const url = `https://example.com${pathname}`;
+    const headers = new Headers();
+    if (userAgent) headers.set('user-agent', userAgent);
     return {
         url,
         nextUrl: new URL(url),
-        headers: new Headers(),
+        headers,
         cookies: {
             getAll: () => cookieNames.map((name) => ({ name, value: 'v' })),
             set: jest.fn(),
@@ -90,6 +95,20 @@ describe('middleware（Vercel CPU：只在需要時才建 Supabase client）', (
 
     it('未登入開登入頁：放行', async () => {
         const res = (await proxy(makeRequest('/login'))) as unknown as Result;
+        expect(res.kind).toBe('next');
+    });
+
+    it.each(['/investment/stock/2330', '/api/investment/holdings', '/api/investment/prices?code=2330'])(
+        'AI 爬蟲打 %s：回 403，不建 client',
+        async (path) => {
+            const res = (await proxy(makeRequest(path, [], META_AI_UA))) as unknown as Result;
+            expect(res).toMatchObject({ kind: 'json', status: 403 });
+            expect(createServerClient).not.toHaveBeenCalled();
+        },
+    );
+
+    it('LINE Webhook 的 UA 含 Bot 也照常放行', async () => {
+        const res = (await proxy(makeRequest('/api/line/webhook', [], 'LineBotWebhook/2.0'))) as unknown as Result;
         expect(res.kind).toBe('next');
     });
 });

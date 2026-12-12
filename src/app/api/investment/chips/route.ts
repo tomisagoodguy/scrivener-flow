@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextRequest, NextResponse } from 'next/server';
+import { INVESTMENT_API_CACHE_HEADERS } from '@/lib/investment/apiCache';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -57,7 +58,7 @@ export async function GET(request: NextRequest) {
       .filter(d => uniqueDates.includes(d.data_date))
       .sort((a, b) => a.data_date.localeCompare(b.data_date));
 
-    return NextResponse.json(filtered);
+    return NextResponse.json(filtered, { headers: INVESTMENT_API_CACHE_HEADERS });
   } catch (error) {
     console.error('API error:', error);
     return NextResponse.json(

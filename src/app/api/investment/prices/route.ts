@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
+import { INVESTMENT_API_CACHE_HEADERS } from '@/lib/investment/apiCache';
 
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
@@ -9,7 +10,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Code is required' }, { status: 400 });
     }
 
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
 
     // Fetch daily prices for the stock
     const { data, error } = await supabase
@@ -42,5 +43,5 @@ export async function GET(request: NextRequest) {
         };
     });
 
-    return NextResponse.json(formattedData);
+    return NextResponse.json(formattedData, { headers: INVESTMENT_API_CACHE_HEADERS });
 }

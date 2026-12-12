@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getAnonReadClient } from '@/lib/supabase/service';
+import { INVESTMENT_API_CACHE_HEADERS } from '@/lib/investment/apiCache';
 import { ETF_CODES } from '@/lib/investment/etfRegistry';
 import { fetchWeightHistory } from '@/lib/investment/weightHistoryData';
 
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'Missing required parameter: code' }, { status: 400 });
     }
 
-    const supabase = await createClient();
+    const supabase = getAnonReadClient();
     const result: Record<string, WeightHistoryEntry[]> = Object.fromEntries(
         ETF_CODES.map(c => [c, []])
     );
@@ -49,5 +50,5 @@ export async function GET(request: NextRequest) {
         });
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: INVESTMENT_API_CACHE_HEADERS });
 }
