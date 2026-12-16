@@ -108,6 +108,8 @@ uv run pytest ETF/                    # ETF 單元測試
 | `line-bot.md` | paths: LINE 相關檔 | Webhook 三層架構、簽章驗證、公開路由勿加 Auth |
 | `ci-cd.md` | paths: `.github/workflows/**` | 排程、Secrets、gitlink 陷阱、self-hosted runner |
 
+`model-dispatch.md`、`judgment-rubrics.md` 與 `hooks/verify_gate.py` 另有給所有專案用的全域版，來源在 `.claude/global/`（安裝方式見該資料夾 README）。改這三個檔時兩邊要同步。
+
 ## 治理與參考（`.claude/governance/`，on-demand，用時才 Read）
 
 | 觸發時機 | Read 此檔 |
