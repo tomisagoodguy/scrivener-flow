@@ -8,6 +8,7 @@ function isAlwaysPublicPath(pathname: string): boolean {
         pathname.startsWith('/api/auth') ||
         pathname.startsWith('/api/weather') || // 天氣 API
         pathname.startsWith('/api/line') || // LINE Webhook — 無 session，需公開
+        pathname.startsWith('/api/cron') || // Vercel Cron — 由 route 自行驗 CRON_SECRET
         pathname.startsWith('/auth') ||
         pathname.startsWith('/static') ||
         pathname === '/favicon.ico' ||

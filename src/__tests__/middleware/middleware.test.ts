@@ -39,7 +39,7 @@ describe('middleware（Vercel CPU：只在需要時才建 Supabase client）', (
         mockGetUser.mockResolvedValue({ data: { user: { id: 'u1' } } });
     });
 
-    it.each(['/api/line/webhook', '/api/weather', '/auth/callback', '/robots.txt'])(
+    it.each(['/api/line/webhook', '/api/cron/dispatch/etf-daily', '/api/weather', '/auth/callback', '/robots.txt'])(
         '%s 一律放行，不建 client',
         async (path) => {
             const res = (await proxy(makeRequest(path, [AUTH_COOKIE]))) as unknown as Result;

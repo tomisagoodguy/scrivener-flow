@@ -18,7 +18,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 主要由 Vercel Cron 準時 workflow_dispatch 觸發；schedule 只當備援，24h 內已跑過就跳過
+  gate:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+    with:
+      workflow_file: etf_financials.yml
+
   sync-financials:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
     runs-on: ${{ github.event.inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 110
     defaults:

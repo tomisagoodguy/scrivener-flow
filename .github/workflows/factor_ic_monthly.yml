@@ -2,8 +2,10 @@ name: Monthly Factor IC Computation
 
 on:
   schedule:
-    # 每月 1–5 日且為週一，UTC 15:00（台灣 23:00）
-    - cron: '0 15 1-5 * 1'
+    # 每月第一個週一 UTC 15:00（台灣 23:00）。
+    # 注意：cron 同時寫「日」與「星期」時是「或」（舊的 '0 15 1-5 * 1' 會在 1–5 日每天加上每個週一都跑），
+    # 所以這裡只寫每週一，再由 gate 的 first_week_only 只放行 1–7 日。
+    - cron: '0 15 * * 1'
   workflow_dispatch:
     inputs:
       month:
@@ -12,7 +14,19 @@ on:
         default: ''
 
 jobs:
+  # 主要由 Vercel Cron 準時 workflow_dispatch 觸發；schedule 只當備援，24h 內已跑過就跳過
+  gate:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+    with:
+      workflow_file: factor_ic_monthly.yml
+      first_week_only: true
+
   compute-ic:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
