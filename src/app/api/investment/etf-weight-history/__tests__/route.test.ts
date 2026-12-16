@@ -1,13 +1,14 @@
 // jsdom 環境（全域 setup 需要 window）沒有 Web Request/Response，route 只用到 request.url 與 NextResponse.json
 jest.mock('next/server', () => ({
     NextResponse: {
-        json: (body: unknown, init?: { status?: number }) => ({
+        json: (body: unknown, init?: { status?: number; headers?: Record<string, string> }) => ({
             status: init?.status ?? 200,
+            headers: init?.headers ?? {},
             json: async () => body,
         }),
     },
 }));
-jest.mock('@/lib/supabase/server', () => ({ createClient: jest.fn(async () => ({ from: jest.fn() })) }));
+jest.mock('@/lib/supabase/service', () => ({ getAnonReadClient: jest.fn(() => ({ from: jest.fn() })) }));
 jest.mock('@/lib/investment/weightHistoryData', () => ({ fetchWeightHistory: jest.fn() }));
 
 import type { NextRequest } from 'next/server';
@@ -43,6 +44,7 @@ describe('GET /api/investment/etf-weight-history', () => {
             { date: '2026-11-13', weight: 9.5, rank: 1 },
         ]);
         expect(body['00980A']).toEqual([{ date: '2026-11-13', weight: 0, rank: 0 }]);
+        expect((res.headers as unknown as Record<string, string>)['Cache-Control']).toBe('public, s-maxage=3600, stale-while-revalidate=86400');
     });
 
     it('returns 500 with the error message when the read fails', async () => {

@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isCrawlerUserAgent } from '@/lib/crawlers';
 
 /** 完全不需要 session 的路徑：直接放行，不建 Supabase client、不打 Auth API */
 function isAlwaysPublicPath(pathname: string): boolean {
@@ -31,6 +32,11 @@ export default async function proxy(request: NextRequest) {
     // 公開路徑先判斷，避免每個請求都跑 getUser()（Vercel Fluid Active CPU 用量）
     if (isAlwaysPublicPath(pathname)) {
         return NextResponse.next();
+    }
+
+    // 投資頁與其 API 擋爬蟲：robots.txt 擋不住會跑 JS 的 AI 爬蟲，直接回 403，不碰資料庫
+    if (isInvestmentPublicPath(pathname) && isCrawlerUserAgent(request.headers.get('user-agent'))) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
     const hasAuthCookie = hasSupabaseAuthCookie(request);
