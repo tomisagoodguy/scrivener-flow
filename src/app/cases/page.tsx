@@ -9,7 +9,8 @@ import CaseMemoBoard from '@/components/features/cases/CaseMemoBoard';
 import TimelineHub from '@/components/features/cases/timeline-hub/TimelineHub';
 
 import { getCaseStage } from '@/lib/stageUtils';
-import { showsCaseList, showsMonitoringWidgets } from '@/lib/cases/caseTabs';
+import { showsCaseList, showsMonitoringWidgets, bulkStatusModeFor } from '@/lib/cases/caseTabs';
+import CaseBulkStatusScope from '@/components/features/cases/bulk-status/CaseBulkStatusScope';
 import CasesPendingView from '@/components/features/cases/CasesPendingView';
 import { CasesWidgetLayout } from '@/components/features/cases/CasesWidgetLayout';
 import HandoverFeeView from '@/components/features/cases/handover-fee/HandoverFeeView';
@@ -132,6 +133,8 @@ export default async function CasesPage({
     // （Array.prototype.sort 自 ES2019 起保證穩定，見 design.md「被分享案件在案件列表置頂排序」）
     cases = [...cases].sort((a, b) => (a.isOwnedByCurrentUser === false ? 0 : 1) - (b.isOwnedByCurrentUser === false ? 0 : 1));
 
+    const bulkMode = bulkStatusModeFor(String(statusParam));
+
     return (
         <div className="space-y-8 pb-20 animate-fade-in px-4 lg:px-0">
             {/* Context Navigation */}
@@ -229,6 +232,7 @@ export default async function CasesPage({
 
             {/* List Table */}
             {showsCaseList(String(statusParam)) && (
+                <CaseBulkStatusScope key={String(statusParam)} mode={bulkMode}>
                 <div className="glass-card overflow-hidden border-none shadow-2xl shadow-slate-200/50 dark:shadow-none">
                     <div className="flex items-center gap-2 px-4 pt-3 pb-1 flex-wrap">
                         <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">排序</span>
@@ -300,6 +304,7 @@ export default async function CasesPage({
                         </table>
                     </div>
                 </div>
+                </CaseBulkStatusScope>
             )}
 
         </div>

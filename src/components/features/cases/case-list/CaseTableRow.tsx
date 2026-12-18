@@ -6,6 +6,7 @@ import CaseCompactTodoList from '@/components/features/cases/CaseCompactTodoList
 import ExcelStep from '@/components/shared/ExcelStep';
 import HighlightableValue from '@/components/shared/HighlightableValue';
 import OvertimeClaimButton from '@/components/features/cases/case-list/OvertimeClaimButton';
+import CaseSelectCheckbox from '@/components/features/cases/bulk-status/CaseSelectCheckbox';
 
 interface CaseTableRowProps {
     caseData: DemoCase;
@@ -53,7 +54,16 @@ export function CaseTableRow({ caseData }: CaseTableRowProps) {
             className="hover:bg-slate-50/80 dark:hover:bg-slate-900/40 transition-colors group scroll-mt-[100px]"
         >
             {/* 案號 */}
-            <td className="px-1 py-2 border border-slate-100 dark:border-slate-800">
+            <td className="relative px-1 py-2 border border-slate-100 dark:border-slate-800">
+                <CaseSelectCheckbox
+                    caseSummary={{
+                        id: caseData.id,
+                        case_number: caseData.case_number,
+                        buyer_name: caseData.buyer_name,
+                        seller_name: caseData.seller_name,
+                    }}
+                    isOwnedByCurrentUser={caseData.isOwnedByCurrentUser}
+                />
                 <Link
                     href={`/cases/${caseData.id}`}
                     className="block font-black text-[15px] text-blue-600 hover:text-blue-700 text-center"

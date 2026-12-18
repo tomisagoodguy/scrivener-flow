@@ -12,3 +12,10 @@ export function showsCaseList(status: string): boolean {
 export function showsMonitoringWidgets(status: string): boolean {
     return status !== 'Closed' && showsCaseList(status);
 }
+
+/** 批次狀態操作模式：承辦中分頁可批次結案、已結案分頁可批次恢復承辦，其餘分頁不提供 */
+export function bulkStatusModeFor(status: string): 'close' | 'reopen' | null {
+    if (status === 'Processing') return 'close';
+    if (status === 'Closed') return 'reopen';
+    return null;
+}
