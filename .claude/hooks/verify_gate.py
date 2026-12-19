@@ -6,6 +6,8 @@ Stop hook 驗證 gate（soft 模式）。來源：github.com/Miguok/fable-harnes
 修改程式碼檔（僅計 CLAUDE_PROJECT_DIR 內；scratchpad 等專案外檔案不計），卻沒有任何測試執行命令，輸出 {"decision":"block","reason":...} 擋回一次；
 stop_hook_active=true（模型第二次結束）時放行，避免純討論 session 被無限卡死。
 任何解析錯誤一律 fail-open（exit 0 無輸出）——gate 絕不可弄壞 session。
+同一支檔案可放全域 ~/.claude/hooks/ 給所有專案用；專案自己也有 .claude/hooks/verify_gate.py 時，
+全域那份讓給專案那份，避免同一次結束被擋兩次。
 
 介面：stdin 收 hook JSON（transcript_path / stop_hook_active），stdout 輸出 block JSON 或無輸出。
 測試：同目錄 test_verify_gate.py（uv run pytest .claude/hooks/test_verify_gate.py）。
@@ -72,6 +74,17 @@ def in_project(path, project_dir):
         return True
 
 
+def project_has_own_gate(project_dir):
+    """專案自己有 verify_gate.py、而且不是正在執行的這一份（＝本檔是全域那份）時回傳 True。"""
+    if not project_dir:
+        return False
+    try:
+        own = Path(project_dir) / ".claude" / "hooks" / "verify_gate.py"
+        return own.is_file() and own.resolve() != Path(__file__).resolve()
+    except OSError:
+        return False
+
+
 def analyze(entries, project_dir=None):
     """回傳 (本輪修改的程式碼檔名列表, 是否偵測到測試執行)。
 
@@ -99,6 +112,8 @@ def main():
     try:
         data = json.loads(sys.stdin.read() or "{}")
         if data.get("stop_hook_active"):
+            return 0
+        if project_has_own_gate(os.environ.get("CLAUDE_PROJECT_DIR")):
             return 0
         entries = []
         with open(data["transcript_path"], encoding="utf-8") as f:

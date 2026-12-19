@@ -18,6 +18,8 @@ GATE 路徑改為同目錄、block reason 前綴改為本地版，其餘與上�
   T10 形似測試的日常指令（cat tox.ini / make testdata 等）→ 仍須 block
   T11 設 CLAUDE_PROJECT_DIR 時，只改專案外檔案（如 scratchpad 實驗腳本）→ 放行
   T12 設 CLAUDE_PROJECT_DIR 時，專案內外都改 → 仍 block，reason 只列專案內檔名
+  T13 全域那份遇到專案自己也有 verify_gate.py → 讓給專案那份（不輸出）
+  T14 專案自己那份在自己專案裡 → 照常 block
 """
 import json
 import os
@@ -247,3 +249,39 @@ def test_t12_edit_inside_and_outside_project_blocks_inside_only(tmp_path):
     reason = json.loads(out)["reason"]
     assert "app.py" in reason
     assert "fan.py" not in reason
+
+
+def _edit_py_entries(proj):
+    return [
+        _user("幫我修 bug"),
+        _tool_use("Edit", {"file_path": str(proj / "app.py"), "old_string": "a", "new_string": "b"}),
+        _tool_result(),
+    ]
+
+
+def test_t13_global_copy_defers_to_project_gate(tmp_path):
+    """全域（~/.claude/hooks）那份遇到專案自己也有 gate 時讓出，避免同一次結束被擋兩次。"""
+    proj = tmp_path / "proj"
+    (proj / ".claude" / "hooks").mkdir(parents=True)
+    (proj / ".claude" / "hooks" / "verify_gate.py").write_text("# project copy\n", encoding="utf-8")
+    out, rc = run_gate(tmp_path, _edit_py_entries(proj), project_dir=proj)
+    assert rc == 0
+    assert out == ""
+
+
+def test_t14_project_copy_still_runs_in_own_project(tmp_path):
+    """專案自己那份（檔案就在 CLAUDE_PROJECT_DIR/.claude/hooks/）照常擋。"""
+    import shutil
+    proj = tmp_path / "proj"
+    hooks = proj / ".claude" / "hooks"
+    hooks.mkdir(parents=True)
+    shutil.copy(GATE, hooks / "verify_gate.py")
+    transcript = tmp_path / "transcript.jsonl"
+    transcript.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in _edit_py_entries(proj)),
+                          encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    env.update(PYTHONUTF8="1", CLAUDE_PROJECT_DIR=str(proj))
+    payload = json.dumps({"stop_hook_active": False, "transcript_path": str(transcript)})
+    proc = subprocess.run([sys.executable, str(hooks / "verify_gate.py")], input=payload,
+                          capture_output=True, text=True, encoding="utf-8", timeout=30, env=env)
+    assert json.loads(proc.stdout.strip())["decision"] == "block"
