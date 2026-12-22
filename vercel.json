@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    { "path": "/api/cron/dispatch/etf-daily", "schedule": "0 12 * * *" },
+    { "path": "/api/cron/dispatch/financials", "schedule": "0 13 * * *" },
+    { "path": "/api/cron/dispatch/equity-daily", "schedule": "0 15 * * *" },
+    { "path": "/api/cron/dispatch/equity-weekly", "schedule": "0 14 * * 6" },
+    { "path": "/api/cron/dispatch/equity-weekly-retry", "schedule": "0 1 * * 1" },
+    { "path": "/api/cron/dispatch/db-maintenance", "schedule": "0 22 * * 6" },
+    { "path": "/api/cron/dispatch/factor-ic", "schedule": "0 15 * * 1" },
+    { "path": "/api/cron/dispatch/fund-holdings", "schedule": "0 1 12,15 * *" }
+  ]
+}

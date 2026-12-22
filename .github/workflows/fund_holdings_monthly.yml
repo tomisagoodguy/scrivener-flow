@@ -12,7 +12,18 @@ on:
         default: 'false'
 
 jobs:
+  # 主要由 Vercel Cron 準時 workflow_dispatch 觸發；schedule 只當備援，24h 內已跑過就跳過
+  gate:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: read
+    uses: ./.github/workflows/schedule_gate.yml
+    with:
+      workflow_file: fund_holdings_monthly.yml
+
   sync-fund-holdings:
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result == 'skipped' || needs.gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
