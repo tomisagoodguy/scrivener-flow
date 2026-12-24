@@ -102,6 +102,7 @@ uv run pytest ETF/                    # ETF 單元測試
 | `components.md` | paths: `src/**`（ts/tsx） | 元件上限、Supabase client 三選一、紅漲綠跌、`/cases` 排序、UI 風格 |
 | `database.md` | paths: `src/**`（ts/tsx）, `supabase/**` | RLS、里程碑 vs 任務、E2EE、Todo 雙軌同步、Schema 流程、軟刪除 |
 | `etf-pipeline.md` | paths: `ETF/**`, 投資模組 | 步驟錯誤處理、日期規則、diff_shares、買進模式、量化策略架構 |
+| `finlab.md` | paths: `ETF/**`；台股分析／選股／回測沒碰檔案時**主動讀** | 該用哪三個 skill、`uv run` 執行方式、FinLab 2.2 API 陷阱、FinLab CLI |
 | `dark-mode.md` | paths: `src/**`（tsx/css） | `!important` 覆蓋問題與正確深色模式做法 |
 | `ai.md` | paths: `src/lib/ai/**`, actions | Gemini fallback 鏈、`ALLOWED_EMAIL` 閘門 |
 | `indexes.md` | paths: `src/**` | 路由 / Services / Repositories / Hooks / 工具庫完整索引 |
