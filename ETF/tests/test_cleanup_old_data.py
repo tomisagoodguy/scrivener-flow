@@ -200,3 +200,79 @@ def test_snapshot_attribute_retention_second_run_updates_nothing():
 def test_cleanup_runs_snapshot_attribute_retention():
     statements = _run_cleanup_and_capture_sql()
     assert sql_storage.SNAPSHOT_ATTRIBUTE_RETENTION_SQL in statements
+
+
+# ── 2026-12-26 容量清理：族群個股 / 投信動能未入選 / 裸K過期快照 ──
+
+def _sqlite_sql(sql: str) -> str:
+    """把 Postgres 的 CURRENT_DATE - INTERVAL 'N days' 換成 SQLite 等價寫法。"""
+    import re
+
+    return re.sub(
+        r"CURRENT_DATE - INTERVAL '(\d+) days'",
+        lambda m: f"date('now', '-{m.group(1)} days')",
+        sql,
+    ).replace("IS NOT TRUE", "IS NOT 1")
+
+
+def _days_ago(n: int) -> str:
+    from datetime import date, timedelta
+
+    return (date.today() - timedelta(days=n)).isoformat()
+
+
+def test_sector_stocks_keeps_hits_30_days_and_others_7_days():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE sector_strength_stocks (stock_id TEXT, date TEXT, is_strategy_hit INTEGER)")
+    db.executemany(
+        "INSERT INTO sector_strength_stocks VALUES (?, ?, ?)",
+        [
+            ("new", _days_ago(3), 0),
+            ("old_plain", _days_ago(10), 0),
+            ("old_null", _days_ago(10), None),
+            ("old_hit", _days_ago(10), 1),
+            ("ancient_hit", _days_ago(40), 1),
+        ],
+    )
+    db.execute(_sqlite_sql(sql_storage.SECTOR_STOCKS_RETENTION_SQL))
+    remaining = {r[0] for r in db.execute("SELECT stock_id FROM sector_strength_stocks")}
+    assert remaining == {"new", "old_hit"}
+
+
+def test_fund_momentum_unselected_deleted_after_7_days_only():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE strategy_signals (strategy_id TEXT, stock_id TEXT, date TEXT, is_selected INTEGER)")
+    db.executemany(
+        "INSERT INTO strategy_signals VALUES (?, ?, ?, ?)",
+        [
+            ("fund_momentum", "recent", _days_ago(2), 0),
+            ("fund_momentum", "old_unsel", _days_ago(10), 0),
+            ("fund_momentum", "old_sel", _days_ago(10), 1),
+            ("fan_breakout", "other_strategy", _days_ago(10), 0),
+        ],
+    )
+    db.execute(_sqlite_sql(sql_storage.FUND_MOMENTUM_UNSELECTED_RETENTION_SQL))
+    remaining = {r[0] for r in db.execute("SELECT stock_id FROM strategy_signals")}
+    assert remaining == {"recent", "old_sel", "other_strategy"}
+
+
+def test_bare_k_stale_snapshots_deleted_after_30_days():
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE bare_k_snapshots (stock_id TEXT, date TEXT)")
+    db.executemany(
+        "INSERT INTO bare_k_snapshots VALUES (?, ?)",
+        [("2330", _days_ago(1)), ("1101", _days_ago(45))],
+    )
+    db.execute(_sqlite_sql(sql_storage.BARE_K_STALE_RETENTION_SQL))
+    remaining = {r[0] for r in db.execute("SELECT stock_id FROM bare_k_snapshots")}
+    assert remaining == {"2330"}
+
+
+def test_cleanup_runs_new_retention_rules():
+    statements = _run_cleanup_and_capture_sql()
+    for sql in (
+        sql_storage.SECTOR_STOCKS_RETENTION_SQL,
+        sql_storage.FUND_MOMENTUM_UNSELECTED_RETENTION_SQL,
+        sql_storage.BARE_K_STALE_RETENTION_SQL,
+    ):
+        assert sql in statements
