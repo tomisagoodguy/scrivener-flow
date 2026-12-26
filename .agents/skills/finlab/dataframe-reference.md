@@ -13,7 +13,7 @@ FinlabDataFrame is a powerful extension of pandas DataFrame specifically designe
 - Multi-factor and industry neutralization
 - Integration with backtesting workflows
 
-**Contents:** [Constructor](#constructor) | [Index Conversion](#index-conversion-methods) | [Moving Average & Comparison](#moving-average--comparison-methods) | [Selection](#selection-methods) | [Signal Detection](#signal-detection-methods) | [Industry & Category](#industry--category-methods) | [Neutralization](#neutralization-methods) | [Quantile](#quantile-methods) | [Auto Alignment](#automatic-index-alignment) | [Method Chaining](#method-chaining-patterns)
+**Contents:** [Constructor](#constructor) | [Index Conversion](#index-conversion-methods) | [Moving Average & Comparison](#moving-average--comparison-methods) | [Selection](#selection-methods) | [Signal Detection](#signal-detection-methods) | [Industry & Category](#industry--category-methods) | [Neutralization](#neutralization-methods) | [Quantile](#quantile-methods) | [Cross-Sectional (`.cs`)](#cross-sectional-accessor-cs) | [Within-Industry (`.sector`)](#within-industry-accessor-sector) | [Portfolio Weight (`.weight`)](#portfolio-weight-accessor-weight) | [Rolling Statistics](#rolling-statistics) | [Auto Alignment](#automatic-index-alignment) | [Method Chaining](#method-chaining-patterns)
 
 ---
 
@@ -36,7 +36,7 @@ FinlabDataFrame(df: pd.DataFrame)
 
 **Example:**
 ```python
-from finlab.dataframe import FinlabDataFrame
+from finlab import FinlabDataFrame  # top-level export (v2.0.0); `from finlab.dataframe import FinlabDataFrame` still works
 from finlab import data
 import pandas as pd
 
@@ -54,7 +54,9 @@ price_df = data.get('price:收盤價')  # Returns a FinlabDataFrame
 
 ### index_str_to_date
 
-Converts string-formatted financial report indices (e.g., "2022-Q1", "2022-M01") to datetime format based on actual disclosure dates. Essential for aligning financial data with daily price data.
+Converts quarterly string indices (e.g., "2022-Q1") to the dates each company actually disclosed its report. Monthly string indices (e.g., "2022-M01") are returned unchanged.
+
+Operators and boolean indexing already apply this conversion when quarterly data (Taiwan or US) meets daily data — see [Automatic Index Alignment](#automatic-index-alignment). Call it explicitly only when you need the dated index itself: to inspect disclosure dates, extract a rebalance schedule, resample, or use pandas-native operations.
 
 **Signature:**
 ```python
@@ -62,7 +64,7 @@ index_str_to_date() -> FinlabDataFrame
 ```
 
 **Returns:**
-- FinlabDataFrame with datetime index based on actual disclosure dates
+- FinlabDataFrame with one row per disclosure date, not one row per quarter
 
 **Example:**
 ```python
@@ -72,12 +74,18 @@ from finlab import data
 cash = data.get('financial_statement:現金及約當現金')
 print(cash.index[:3])  # ['2013-Q1', '2013-Q2', '2013-Q3']
 
-# Convert to actual disclosure dates
+# Optional: convert explicitly only when you need the dated index itself
 cash_dated = cash.index_str_to_date()
-print(cash_dated.index[:3])  # DatetimeIndex(['2013-05-15', '2013-08-14', ...])
+print(cash_dated.index[:3])  # DatetimeIndex(['2013-04-19', '2013-04-24', '2013-04-25'])
+
+# Normal factor construction does not need explicit conversion
+close = data.get('price:收盤價')
+condition = (cash > 0) & (close > close.average(60))
 ```
 
 **Note:** This method uses actual financial statement disclosure dates from `etl:financial_statements_disclosure_dates`, not simple quarter-end dates.
+
+Before offline quarterly conversion, validate each populated stock/quarter against its date dependencies. See [date coverage and snapshot replay](data-reproducibility.md#check-taiwan-quarterly-date-coverage-before-computing); 2.2.22 can silently retain an older quarter when offline date tables are incomplete.
 
 ---
 
@@ -141,42 +149,13 @@ cond = close > sma60
 
 ---
 
-### rise
+### rise / fall
 
-Determines if values are rising compared to n periods before. Returns True if current value > value n periods ago.
+`rise(n)` is True where the value is higher than n periods ago; `fall(n)` where it is lower.
 
 **Signature:**
 ```python
 rise(n: int = 1) -> FinlabDataFrame
-```
-
-**Parameters:**
-- `n` (int, optional, default=1): Number of periods to compare
-
-**Returns:**
-- Boolean FinlabDataFrame indicating rising trends
-
-**Example:**
-```python
-from finlab import data
-
-close = data.get('price:收盤價')
-
-# Price higher than 10 days ago
-rising = close.rise(10)
-
-# Consecutive rising days
-consecutive_rise = close.rise().sustain(3)
-```
-
----
-
-### fall
-
-Determines if values are falling compared to n periods before. Returns True if current value < value n periods ago.
-
-**Signature:**
-```python
 fall(n: int = 1) -> FinlabDataFrame
 ```
 
@@ -184,7 +163,7 @@ fall(n: int = 1) -> FinlabDataFrame
 - `n` (int, optional, default=1): Number of periods to compare
 
 **Returns:**
-- Boolean FinlabDataFrame indicating falling trends
+- Boolean FinlabDataFrame
 
 **Example:**
 ```python
@@ -192,11 +171,11 @@ from finlab import data
 
 close = data.get('price:收盤價')
 
-# Price lower than 10 days ago
-falling = close.fall(10)
+rising = close.rise(10)    # Price higher than 10 days ago
+falling = close.fall(10)   # Price lower than 10 days ago
 
-# Avoid stocks in downtrend
-avoid = close.fall(20)
+# Consecutive rising days
+consecutive_rise = close.rise().sustain(3)
 ```
 
 ---
@@ -342,44 +321,18 @@ score.rank(axis=1, pct=True, valid=ratio.notna())
 
 ## Signal Detection Methods
 
-### is_entry
+### is_entry / is_exit
 
-Identifies entry signal points where the condition switches from False to True.
+`is_entry()` marks the rows where a condition switches from False to True; `is_exit()` marks where it switches from True to False.
 
 **Signature:**
 ```python
 is_entry() -> FinlabDataFrame
-```
-
-**Returns:**
-- Boolean FinlabDataFrame indicating entry signals
-
-**Example:**
-```python
-from finlab import data
-
-close = data.get('price:收盤價')
-
-# Condition: price in top 10
-position = close.is_largest(10)
-
-# Find days when stock enters top 10
-entry_signals = position.is_entry()
-```
-
----
-
-### is_exit
-
-Identifies exit signal points where the condition switches from True to False.
-
-**Signature:**
-```python
 is_exit() -> FinlabDataFrame
 ```
 
 **Returns:**
-- Boolean FinlabDataFrame indicating exit signals
+- Boolean FinlabDataFrame of entry or exit signals
 
 **Example:**
 ```python
@@ -390,8 +343,8 @@ close = data.get('price:收盤價')
 # Condition: price in top 10
 position = close.is_largest(10)
 
-# Find days when stock exits top 10
-exit_signals = position.is_exit()
+entry_signals = position.is_entry()  # Days a stock enters the top 10
+exit_signals = position.is_exit()    # Days a stock leaves the top 10
 ```
 
 ---
@@ -441,8 +394,12 @@ hold_until(
     nstocks_limit: int = None,
     stop_loss: float = -np.inf,
     take_profit: float = np.inf,
+    trail_stop: float = np.inf,
+    trail_stop_activation: float | None = 0,
     trade_at: str = 'close',
-    rank: pd.DataFrame = None
+    rank: pd.DataFrame = None,
+    *,
+    exit_mode: str = 'state'
 ) -> FinlabDataFrame
 ```
 
@@ -451,8 +408,11 @@ hold_until(
 - `nstocks_limit` (int, optional): Maximum number of stocks to hold simultaneously
 - `stop_loss` (float, optional, default=-np.inf): Stop loss threshold (e.g., 0.1 = exit if down 10%)
 - `take_profit` (float, optional, default=np.inf): Take profit threshold (e.g., 0.2 = exit if up 20%)
+- `trail_stop` (float, optional, default=np.inf (off)): Once armed, exits when `(peak_price - price) / entry_price > abs(trail_stop)`, where `price` is the adjusted `trade_at` price and `peak_price` its high since entry (e.g., entry 100, peak 150, 0.15 = exit below 135, not 127.5)
+- `trail_stop_activation` (float, optional, default=0, *v2.0.12*): Gain required before `trail_stop` arms (e.g. 0.1 = +10%); `0`/`None` arm immediately. Before activation, `stop_loss` and `take_profit` still apply; only `trail_stop` waits
 - `trade_at` (str, optional, default='close'): Price reference for stop/take profit ('close' or 'open')
 - `rank` (pd.DataFrame, optional): Ranking DataFrame for prioritizing entries when limit is reached (higher = priority)
+- `exit_mode` (str, keyword-only, default='state', *v2.2.1*): `'state'` carries `exit` to dates it lacks, so a monthly revenue exit blocks entries until the next release; `'event'` exits only on `exit`'s own dates. A lazy `exit` is forward-filled first and acts as `'state'`; `.collect()` it for `'event'`
 
 **Returns:**
 - Boolean FinlabDataFrame with positions (True indicates holding)
@@ -485,6 +445,34 @@ report = sim(position)
 
 ---
 
+### priority_hold
+
+Holds up to `n` stocks by score, keeping each held stock while it ranks in the top `keep` (*v2.3.29*). Lower turnover than `is_largest(n)`, which re-picks the top `n` on every row.
+
+**Signature:**
+```python
+priority_hold(*, n: int = 5, keep: int = 15) -> FinlabDataFrame
+```
+
+**Returns:**
+- Float FinlabDataFrame of weights: `1 / n` per selected stock, 0 otherwise. Unfilled slots stay in cash
+
+**Example:**
+```python
+from finlab import data
+from finlab.backtest import sim
+
+close = data.get('etl:adj_close')
+
+# Rebalance the score first: holdings carry over from row to row
+score = (close / close.shift(60)).rebalance('ME')
+report = sim(score.priority_hold(n=5, keep=15))
+```
+
+A NaN score sells the stock. Raises `ValueError` unless `1 <= n <= keep` and dates are unique and ascending.
+
+---
+
 ## Industry & Category Methods
 
 ### groupby_category
@@ -493,11 +481,11 @@ Groups DataFrame columns by their industry category. Similar to `pandas.DataFram
 
 **Signature:**
 ```python
-groupby_category() -> pd.core.groupby.DataFrameGroupBy
+groupby_category() -> _CategoryGroupBy
 ```
 
 **Returns:**
-- A GroupBy object with groups defined by industry categories
+- `_CategoryGroupBy`: aggregations such as `.mean()` return a FinlabDataFrame (index = dates, columns = industry names)
 
 **Example:**
 ```python
@@ -509,14 +497,14 @@ pb = data.get('price_earning_ratio:股價淨值比')
 industry_pb = pb.groupby_category().mean()
 
 # Plot semiconductor industry P/B over time
-industry_pb['半導體'].plot(title='Semiconductor P/B Ratio')
+industry_pb['半導體業'].plot(title='Semiconductor P/B Ratio')
 ```
 
 ---
 
 ### industry_rank
 
-Calculates percentile ranking for stocks within their respective industries. Returns values from 0 (lowest in industry) to 1 (highest in industry).
+Percentile rank from 0 (lowest) to 1 (highest) among industry peers. On Taiwan stocks a stock is ranked within every top-level `security_industry_themes` theme it belongs to and those ranks are averaged, so this differs from `df.sector.rank()`, which ranks within the single `security_categories` industry.
 
 **Signature:**
 ```python
@@ -524,7 +512,9 @@ industry_rank(categories: list = None) -> FinlabDataFrame
 ```
 
 **Parameters:**
-- `categories` (list, optional): List of industry categories to consider. If None, uses all industries from `data.get('security_industry_themes')`
+- `categories` (list, optional): List of industry categories to consider. If None, uses the top-level themes in `data.get('security_industry_themes')` (names without `:`). Sub-themes such as `LED照明產業:封裝_模組` are used only when passed explicitly; a passed list replaces the default set
+
+On Taiwan stocks these are today's lists applied to every past date, so `sim()` warns `LookaheadWarning` (2.3.13+). `data.theme_members('security_industry_themes', at)` observations start 2026-10-25; earlier dates raise `DataError`.
 
 **Returns:**
 - FinlabDataFrame with industry-relative ranking scores (0 to 1)
@@ -546,7 +536,7 @@ cheap_in_industry = pe_industry_rank < 0.3
 
 ### entry_price
 
-Retrieves the adjusted price at entry signal points.
+Returns the adjusted price on the trading day after each entry signal.
 
 **Signature:**
 ```python
@@ -554,7 +544,7 @@ entry_price(trade_at: str = 'close') -> FinlabDataFrame
 ```
 
 **Parameters:**
-- `trade_at` (str, optional, default='close'): Price type ('close' or 'open')
+- `trade_at` (str, optional, default='close'): `'close'` uses `etl:adj_close`, `'open'` uses `etl:adj_open`
 
 **Returns:**
 - FinlabDataFrame with entry prices (forward-filled)
@@ -563,14 +553,14 @@ entry_price(trade_at: str = 'close') -> FinlabDataFrame
 ```python
 from finlab import data
 
-close = data.get('price:收盤價')
+adj_close = data.get('etl:adj_close')
 
 # Position signal
-position = close.is_largest(10)
+position = adj_close.is_largest(10)
 
-# Get entry prices for calculating returns
+# Entry prices are adjusted, so compare them with adjusted prices
 entry_prices = position.entry_price()
-current_return = close / entry_prices - 1
+current_return = adj_close / entry_prices - 1
 ```
 
 ---
@@ -647,6 +637,7 @@ neutralize_industry(
 
 **Example:**
 ```python
+import pandas as pd
 from finlab import data
 
 # P/E ratio varies significantly by industry
@@ -704,6 +695,180 @@ expensive = close > close.quantile_row(0.9)
 
 ---
 
+## Cross-Sectional Accessor (`.cs`)
+
+*(v2.0.0)* Cross-sectional (per-date, across stocks) transforms. Each method returns a FinlabDataFrame with the same shape.
+
+**Signature:**
+```python
+df.cs.rank() -> FinlabDataFrame               # percentile rank per row (0~1)
+df.cs.zscore() -> FinlabDataFrame              # (x - mean) / std per row
+df.cs.demean() -> FinlabDataFrame              # x - mean per row
+df.cs.winsorize(lower=0.05, upper=0.95) -> FinlabDataFrame  # clip to quantile band
+df.cs.bucket(n) -> FinlabDataFrame             # equal-quantile buckets 1..n (1 = lowest, n = highest)
+```
+
+**Example:**
+```python
+from finlab import data
+
+pb = data.get('price_earning_ratio:股價淨值比')
+
+# Percentile rank, winsorize tails, then z-score
+factor = pb.cs.winsorize(0.01, 0.99).cs.zscore()
+
+# Sort into 5 equal-size buckets per day
+buckets = pb.cs.bucket(5)
+cheapest = buckets == 1        # bucket 1 = lowest P/B
+most_expensive = buckets == 5  # bucket 5 = highest P/B
+
+# Demean to remove daily market average
+factor_neutral = pb.cs.demean()
+```
+
+**Why:** Consolidates common factor-engineering primitives in one place — previously these required combining `rank(axis=1)`, manual quantile clipping, and `sub(mean, axis=0)`.
+
+---
+
+## Within-Industry Accessor (`.sector`)
+
+*(v2.0.0)* Within-industry transforms and aggregations (groups stocks by industry for every date). Returns a FinlabDataFrame with the same shape.
+
+**Aggregation methods** (one value per industry, broadcast back to each stock):
+
+```python
+df.sector.mean()       # industry mean
+df.sector.std(ddof=1)  # industry standard deviation
+df.sector.median()     # industry median
+df.sector.sum()        # industry sum
+df.sector.min()        # industry minimum
+df.sector.max()        # industry maximum
+df.sector.count()      # industry valid count
+```
+
+**Transform methods** (same 5 as `.cs`, same signatures and defaults, computed within industry):
+
+```python
+df.sector.rank()
+df.sector.zscore()
+df.sector.demean()
+df.sector.winsorize()
+df.sector.bucket(n)
+```
+
+**Custom classification** *(v2.0.15)* — call the accessor with `by` to replace the default `security_categories` industry map. Works with every `sector.*` method:
+
+```python
+my_map = {'2330': 'AI供應鏈', '2317': 'AI供應鏈', '2882': '金融'}
+roe.sector(my_map).rank()          # dict: stock_id -> group
+roe.sector(my_series).rank()       # pd.Series indexed by stock_id
+roe.sector(theme_df).rank()        # time-varying: DataFrame (index=dates, columns=stock_ids)
+```
+
+Stocks not listed in `by` are excluded (NaN in the result) — a custom map defines the universe you care about. Only single-label membership is supported (one group per stock per date).
+
+**Sector-value broadcasting** *(v2.0.15)* — `df.sector.map(mapping)` broadcasts group-level scalars to the full DataFrame shape, for composing with factor scores:
+
+```python
+# Tilt within-industry ranks by a per-industry conviction weight
+score = roe.sector.rank() * roe.sector.map({'半導體業': 1.2, '金融保險業': 0.8})
+```
+
+Groups missing from `mapping` become NaN; NaN cells in the source stay NaN.
+
+**Example:**
+```python
+from finlab import data
+
+pe = data.get('price_earning_ratio:本益比')
+
+# Z-score P/E within industry (compare against industry peers)
+pe_industry_z = pe.sector.zscore()
+
+# Industry-median P/B as a benchmark series
+pb = data.get('price_earning_ratio:股價淨值比')
+industry_median = pb.sector.median()
+cheap_vs_industry = pb < industry_median
+
+# Pick cheapest quintile within each industry
+cheap_bucket = pb.sector.bucket(5) == 1
+```
+
+**Relationship to `industry_rank` / `neutralize_industry`:** `industry_rank()` is not equivalent to `df.sector.rank()` — see [industry_rank](#industry_rank). `df.sector.demean()` subtracts industry means directly; `neutralize_industry()` removes them by regression and takes no other factors — use `neutralize()` to also remove factors such as size.
+
+---
+
+## Portfolio Weight Accessor (`.weight`)
+
+*(v2.0.0)* Post-processing transforms for position DataFrames that already contain weights (values in [-1, 1]). Input must be a weight DataFrame, not boolean signals. Each method returns a new weight DataFrame.
+
+```python
+df.weight.cap_industry(max_weight)
+df.weight.clip_by_volume(total_fund, max_participation_ratio, volume=None, window=20)
+df.weight.by_group(weights, by=None, default=0.0)
+df.weight.inverse_volatility(window=60)
+df.weight.risk_parity(window=60)
+df.weight.correlation(diversify=True)
+df.weight.target_volatility(target, window=20)
+df.weight.limit_turnover(max_turnover)
+df.weight.drawdown_control(max_drawdown)
+```
+
+| Method | Purpose |
+|--------|---------|
+| `cap_industry(max_weight)` | Cap the total weight per industry; redistribute excess proportionally to other holdings |
+| `clip_by_volume(total_fund, max_participation_ratio, volume, window)` | Clip per-stock weight so the traded notional stays within `max_participation_ratio` of average daily dollar volume; `window` (default 20) sets the ADV lookback days, `volume` overrides the dollar-volume source |
+| `by_group(weights, by, default)` *(v2.0.15)* | Allocate capital across groups: normalize holdings within each group so the group total equals its share in `weights` (e.g. `{'半導體業': 0.5, '金融保險業': 0.3}`). `by` accepts the same custom classification as `sector(by=...)`; `default` is the share for unlisted groups. Shares summing below 1 leave cash; a group with no holdings that day stays in cash; sums above 1 raise `ValueError` |
+| `inverse_volatility(window)` | Reweight so lower-volatility stocks get higher weights (1/σ scaling) |
+| `risk_parity(window)` | Equalize each holding's risk contribution |
+| `correlation(diversify=True)` | Adjust weights using correlation structure — `True` diversifies, `False` concentrates |
+| `target_volatility(target, window)` | Scale total exposure so realized annualized vol ≈ `target` |
+| `limit_turnover(max_turnover)` | Cap two-way turnover between rebalance dates |
+| `drawdown_control(max_drawdown)` | De-lever when running drawdown exceeds threshold |
+
+**Example:**
+```python
+from finlab import data, backtest
+
+pb = data.get('price_earning_ratio:股價淨值比')
+signal = pb.is_smallest(20).astype(float) / 20   # equal-weight top-20 low-P/B
+
+# Apply weight processing: cap industry exposure, then risk-parity within caps
+weights = (
+    signal.weight.cap_industry(max_weight=0.3)
+          .weight.risk_parity(window=60)
+          .weight.target_volatility(target=0.12, window=60)
+          .weight.limit_turnover(max_turnover=0.4)
+)
+
+report = backtest.sim(weights, resample='M')
+```
+
+**Why:** These used to require user-written helpers that frequently introduced lookahead bias or inconsistent handling of NaNs. Bundling them as weight-accessor methods gives a reviewed, tested implementation.
+
+---
+
+## Rolling Statistics
+
+`FinlabDataFrame.rolling(n)` is the pandas built-in; results stay FinlabDataFrame, so `.cs`, `.sector` and auto alignment work on them.
+
+**Example:**
+```python
+from finlab import data
+
+close = data.get('price:收盤價')
+returns = close.pct_change()
+
+# 60-day realized volatility
+vol60 = returns.rolling(60).std()
+
+# High-skew stocks (positive tail)
+skew = returns.rolling(60).skew()
+lottery = skew.cs.rank() > 0.8  # top 20% positive skew
+```
+
+---
+
 ## Automatic Index Alignment
 
 FinlabDataFrame automatically aligns indices and columns when performing operations between DataFrames with different frequencies or shapes.
@@ -733,9 +898,9 @@ position = cond1 & cond2
 ```
 
 **Alignment Rules:**
-1. Index: Union of both indices, forward-filled
+1. Index: Union of both indices from the later of the two start dates, forward-filled
 2. Columns: Intersection of both column sets
-3. String indices (e.g., "2022-Q1") are converted to datetime using disclosure dates
+3. Quarterly string indices (e.g., "2022-Q1") are converted to datetime using disclosure dates
 
 ---
 
