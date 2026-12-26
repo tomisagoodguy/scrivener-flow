@@ -207,9 +207,11 @@ rev_rise_nsatisfy = 去年同月增減.rank(pct=True, axis=1)
 ### Special Calculations
 
 ```python
-# Align position to monthly revenue dates
+import numpy as np
+
+# Rebalance on monthly revenue releases through the backtest API
 rev = data.get("monthly_revenue:當月營收")
-position = position.reindex(rev.index_str_to_date().index, method="ffill")
+report = sim(position, resample=rev, upload=False)
 
 # Replace infinity with NaN
 inf_ratio = (data.get("financial_statement:研究發展費") /
@@ -568,7 +570,6 @@ def vix_position(short_par=5, long_par=20):
     close = data.get("price:收盤價")
     cond = ~close.isna()
     cond1 = short_vix_ma <= long_vix_ma
-    cond1 = cond1.reindex(close.index)
     position = cond & cond1
     return position
 
@@ -589,7 +590,7 @@ def ls_order_position(short=5, mid=10, long=30):
 
 # Margin Maintenance Ratio
 def margin_position(short_par=5, long_par=30):
-    融資券總餘額 = data.get("margin_balance:融資券總餘額").fillna(method="ffill")
+    融資券總餘額 = data.get("margin_balance:融資券總餘額").ffill()
     融資今日餘額 = data.get("margin_transactions:融資今日餘額")
     close = data.get("price:收盤價")
     融資總餘額 = 融資券總餘額[["上市融資交易金額", "上櫃融資交易金額"]].sum(axis=1)
@@ -670,9 +671,9 @@ cond2 = vol_avg > 300
 cond_all = cond1 & cond2
 
 result = rev_rf * (cond_all)
-position = result[result > 0].is_largest(10).reindex(rev.index_str_to_date().index, method="ffill")
+position = result[result > 0].is_largest(10)
 
-sim(position=position, stop_loss=0.3, position_limit=0.1)
+sim(position=position, resample=rev, stop_loss=0.3, position_limit=0.1)
 ```
 
 ---
@@ -715,9 +716,9 @@ cond2 = rev / rev.shift(1) > 0.9
 cond_all = cond1 & cond2
 
 result = peg * (cond_all)
-position = result[result > 0].is_smallest(10).reindex(rev.index_str_to_date().index, method="ffill")
+position = result[result > 0].is_smallest(10)
 
-sim(position=position, name="peg_rev", fee_ratio=1.425/1000/3, stop_loss=0.1)
+sim(position=position, resample=rev, name="peg_rev", fee_ratio=1.425/1000/3, stop_loss=0.1)
 ```
 
 ---
@@ -753,7 +754,7 @@ from finlab.backtest import sim
 pb = data.get("price_earning_ratio:股價淨值比")
 close = data.get("price:收盤價")
 
-buy = (1 / (pb * close) * (close > close.average(60)) * (close > 5)).is_largest(20)
+buy = (1 / (pb * close))[(close > close.average(60)) & (close > 5)].is_largest(20)
 sim(buy, resample="Q")
 ```
 
@@ -766,6 +767,7 @@ Advanced RSI-based strategy with multiple timeframes.
 ```python
 from finlab import data
 from finlab.backtest import sim
+import numpy as np
 import pandas as pd
 from finlab import dataframe
 
@@ -773,8 +775,8 @@ close = data.get("price:收盤價")
 roe = data.get("fundamental_features:ROE稅後")
 
 rsi1 = data.indicator("RSI", timeperiod=20)
-rsi2 = data.indicator("RSI", freq="D", timeperiod=60)
-rsi3 = data.indicator("RSI", freq="D", timeperiod=120)
+rsi2 = data.indicator("RSI", timeperiod=60)
+rsi3 = data.indicator("RSI", timeperiod=120)
 
 buy = (rsi3 > 55) & (rsi1 / rsi1.shift(3) > 1.02) & (roe > 0) & \
       dataframe.FinlabDataFrame(rsi1 > 75).sustain(3) & (rsi2 < 75)
@@ -852,11 +854,91 @@ report = backtest.sim(position)
 1. **Use vectorized operations** - Never use for loops on FinlabDataFrame
 2. **Set appropriate resample periods** - Use 'M', 'Q', or revenue.index to avoid overtrading
 3. **Combine multiple factors** - Single factor strategies are often less robust
-4. **Apply filters** - Remove special status stocks (disposal, attention, full cash delivery)
+4. **Filter special status stocks only when asked** - Don't remove disposal, attention, or full cash delivery stocks unless the user requests it ([best-practices.md](best-practices.md#-dont-filter-注意股處置股全額交割股-unless-asked))
 5. **Control position size** - Use position_limit and nstocks_limit
 6. **Set stop loss/take profit** - Protect against large losses
 7. **Universe filtering** - Use data.universe() to scope data.get() calls only
 8. **Proper alignment** - Let FinlabDataFrame handle index/column alignment automatically
+
+---
+
+## US Equity Examples
+
+The patterns above use TW-market data paths (`price:收盤價`, etc.). On US market the surface area is the same — `is_largest`, `rank`, `rolling`, `sim()`, `Report` — only the data paths, the active market, and fee/tax defaults change. Four syntax-only templates; read [us-market.md](us-market.md) for data availability, alignment, and universe-construction guidance.
+
+`data.get()` does not take a `market=` argument. Select the market with `data.set_market('us')` (single-name equities) or `data.set_market('us_fund')` (ETFs / mutual funds) before calling `data.get()` / `sim()`.
+
+### Dollar-volume top-N momentum (single-name equities)
+
+```python
+from finlab import data
+from finlab.backtest import sim
+
+data.set_market('us')
+close  = data.get('us_price:adj_close')
+volume = data.get('us_price:volume')
+
+# 6-month momentum, top-100 dollar-volume universe, weekly rebalance
+dollar_vol = (close * volume).rolling(60, min_periods=20).mean()
+top_100    = dollar_vol.is_largest(100)
+momentum   = close / close.shift(126) - 1
+
+position = momentum[top_100].is_largest(20)
+report   = sim(position, resample='W')          # USMarket fee/tax defaults apply
+print(f"CAGR: {report.get_stats()['cagr']:.2%}")
+```
+
+### S&P 500 quality screen
+
+```python
+from finlab import data
+from finlab.backtest import sim
+
+data.set_market('us')
+close    = data.get('us_price:adj_close')
+ocf      = data.get('us_cash_flow:operating_cash_flow')   # quarterly, filing-date aligned
+eps      = data.get('us_income_statement:eps_diluted')
+in_sp500 = data.get('us_index_constituents:sp500')        # daily bool: True = member that day
+
+# Quality: positive OCF and YoY quarterly EPS growth
+quality  = (ocf > 0) & (eps > eps.shift(4))
+position = quality & (close > close.average(200)) & in_sp500
+report   = sim(position, resample='M')
+```
+
+### ETF rotation (SPY vs. QQQ)
+
+Switch the market to `us_fund` when the tradable universe is ETFs or funds. ETF tickers are **not** in `us_price`; only `us_fund_price` carries them.
+
+```python
+from finlab import data
+from finlab.backtest import sim
+
+data.set_market('us_fund')
+close = data.get('us_fund_price:adj_close')
+
+momentum = close[['SPY', 'QQQ']].pct_change(126)
+position = momentum.is_largest(1)               # hold the single strongest of the two
+report   = sim(position, resample='M')
+```
+
+### Computing a ratio from raw statements (avoids current-snapshot tables)
+
+```python
+from finlab import data
+
+# Do NOT use us_ratios:* — it is a short-history 2026-only snapshot table.
+# Compute trailing-twelve-months P/E from raw fundamentals instead.
+data.set_market('us')
+price = data.get('us_price:adj_close')
+eps_q = data.get('us_income_statement:eps_diluted')    # quarterly
+
+ttm_eps = eps_q.rolling(4).sum()
+pe      = price / ttm_eps
+cheap   = pe.rank(axis=1, pct=True) < 0.3
+```
+
+See [us-market.md](us-market.md) §1.2 for the full list of current-snapshot tables to avoid in backtests, and §4.2 for the full USFundMarket ETF workflow.
 
 ---
 
@@ -867,3 +949,4 @@ report = backtest.sim(position)
 - Use `data.search('keyword')` to explore the complete data catalog (use Traditional Chinese keywords for TW market, English for US market)
 - [Factor Analysis Reference](factor-analysis-reference.md) - Analyze factor performance
 - [Machine Learning Reference](machine-learning-reference.md) - ML-based strategies
+- [US Market Reference](us-market.md) - Data map, defaults, universe construction for US equity

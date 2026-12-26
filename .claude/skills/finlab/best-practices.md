@@ -126,7 +126,23 @@ data.set_universe(market='TSE_OTC', category='半導體', exclude_category='金�
 price = data.get('price:收盤價')
 ```
 
-Use `data.search('keyword', market='tw')` to discover available datasets and `data.universe()` parameters. Use Traditional Chinese keywords for Taiwan stocks (e.g. `'營收'`) and English keywords for US stocks (e.g. `'revenue'`).
+Use `data.search('keyword', market='<code>')` to discover available datasets; `market` takes any `set_market` code from [Market Support](SKILL.md#market-support), or `'all'` to search every market. Use keywords in the dataset's native language (e.g. `data.search('營收', market='tw')`, `data.search('revenue', market='us')`).
+
+### ✅ Always Write `report.to_html()` After `sim()`
+
+**DO:** Treat the FinLab-generated HTML file as the actual deliverable of a backtest. Numbers in the terminal are not a substitute — the user needs to see the equity curve, drawdown, and the trade table to judge whether the strategy is worth keeping.
+
+```python
+report = sim(position, resample="M", upload=False)
+report.to_html("report.html")   # equity curve + metrics + trade list, browser-openable
+stats = report.get_stats()
+print(f"CAGR {stats['cagr']:.2%}  Sharpe {stats['daily_sharpe']:.2f}")
+print("Open report.html to inspect the full report.")
+```
+
+When running several strategies in one session, name the files so they don't clobber each other (`momentum.html`, `value.html`). See the "`report.to_html()` — the canonical deliverable" section of [backtesting-reference.md](backtesting-reference.md) for what the file contains.
+
+**DON'T:** End the workflow at `print(report.get_metrics())`. The user cannot inspect drawdown periods, return seasonality, or individual losing trades from a metric dump alone.
 
 ### ✅ Assign `resample` to Prevent Overtrading
 
@@ -144,7 +160,7 @@ rev = data.get('monthly_revenue:當月營收')
 sim(position, resample=rev.index)
 ```
 
-**DON'T:** Omit `resample` (defaults to daily, causes excessive trading).
+**DON'T:** Omit `resample` for ranking/factor strategies. With the default `resample=None`, `sim()` rebalances on every date the position changes, so a daily-updated signal (e.g. daily rank) trades daily and overtrades.
 
 ---
 
@@ -158,34 +174,33 @@ sim(position, resample=rev.index)
 # ❌ BAD
 condition = (close == 100.0)
 
-# ✅ GOOD - use inequalities or np.isclose()
-import numpy as np
-condition = np.isclose(close, 100.0)
-# Or better:
+# ✅ GOOD - use a tolerance band
 condition = (close > 99.9) & (close < 100.1)
 ```
 
-### ❌ Don't Use `reindex()` on FinLabDataFrame
+### ❌ Don't Manually Align FinLabDataFrame Frequencies
 
-**Reason:** FinLabDataFrame already automatically aligns indices/columns.
-
-```python
-# ❌ BAD - unnecessary reindexing
-df1 = data.get("price:收盤價")
-df2 = data.get("monthly_revenue:當月營收")
-df2_reindexed = df2.reindex(df1.index, method='ffill')  # DON'T DO THIS
-
-# ✅ GOOD - automatic alignment
-position = df1 > df1.average(60) & (df2 > df2.shift(1))
-```
-
-**Exception:** Only use `reindex()` for position DataFrame when changing to a specific resampling schedule:
+**Reason:** FinLabDataFrame aligns indices and columns automatically. When quarterly string-index data (Taiwan `fundamental_features:*`, US `us_income_statement:*` / `us_balance_sheet:*`) meets daily data through operators or boolean indexing, internal `reshape()` calls `index_str_to_date()`, then forward-fills on the combined date grid. `monthly_revenue:*` is already indexed by disclosure deadline and forward-fills the same way.
 
 ```python
-# ✅ Allowed - reindex position to monthly revenue dates
-rev = data.get('monthly_revenue:當月營收')
-position_resampled = position.reindex(rev.index_str_to_date().index, method="ffill")
+# Automatic PIT alignment
+close = data.get("price:收盤價")
+roe = data.get("fundamental_features:ROE稅後")
+position = (close > close.average(60)) & (roe > 0)
 ```
+
+The same pattern applies to pure quarterly factors: calculate them on the original string index first, then combine with daily conditions directly.
+
+```python
+net_income = data.get("us_income_statement:net_income")
+equity = data.get("us_balance_sheet:total_stockholders_equity")
+close = data.get("us_price:adj_close")
+
+roe = net_income / equity
+position = (roe > 0.15) & (close > 5)  # reshape() handles filing-date alignment
+```
+
+Never use `reindex()` or `reindex_like()`, including on final positions. Use `sim(position, resample=...)` for rebalance schedules and `.index_str_to_date()` only to inspect dates.
 
 ### ❌ Don't Use For Loops
 
@@ -257,8 +272,9 @@ selected = latest_pe.loc[common][latest_combined.loc[common]]
 ```python
 # ✅ GOOD - leave index as-is
 revenue = data.get("monthly_revenue:當月營收")
-# Index may contain strings like "2022-01", "2022-02", etc.
-# FinLabDataFrame aligns by shape in binary operations
+# Index is the disclosure deadline: 2022-01-10 holds December 2021 revenue
+# (10th of the following month, next trading day if a holiday)
+# FinLabDataFrame operators align dates and stock columns automatically
 position = revenue > revenue.shift(1)
 ```
 
@@ -269,39 +285,9 @@ position = revenue > revenue.shift(1)
 df.index = new_index  # NEVER DO THIS
 ```
 
-### ✅ Use Only Approved Resampling Method
+### ✅ Let FinLab Handle Alignment and Rebalancing
 
-**DO:** Use exactly this pattern for resampling (datetime index required, use `.last()` only).
-
-```python
-# ✅ CORRECT resampling pattern
-df = df.index_str_to_date().resample('M').last()
-```
-
-**DON'T:** Use other aggregation methods like `.mean()`, `.first()`, `.ffill()`.
-
-```python
-# ❌ WRONG
-df = df.resample('M').mean()  # Can cause lookahead
-df = df.resample('M').ffill()  # Can cause lookahead
-```
-
-### ✅ Use Only Approved Reindexing Method
-
-**DO:** Use exactly `method='ffill'` for reindexing.
-
-```python
-# ✅ CORRECT
-df = df.reindex(target_index, method='ffill')
-```
-
-**DON'T:** Use other methods like `'bfill'` or `None`.
-
-```python
-# ❌ WRONG
-df = df.reindex(target_index, method='bfill')  # Lookahead bias
-df = df.reindex(target_index)  # Missing data
-```
+Use `sales_to_price = eps_sales / close` directly. Never use `reindex()` or `reindex_like()`, including on final positions. Set schedules through `sim(position, resample="M")` or `sim(position, resample=rev)` for revenue releases. Calculate quarterly `shift(4)` or `rolling(4)` before combining with daily prices. Do not overwrite financial indices, backfill future observations, or bypass alignment through pandas/NumPy. Inspect types and consult the dataframe reference if an operation fails.
 
 ### ✅ Use `verify_strategy()` to Auto-Detect Lookahead Bias
 
@@ -323,6 +309,8 @@ def my_strategy():
 result = verify_strategy(my_strategy, n_tests=5)
 print(result.passed)       # True = no bias detected
 print(result.summary_df)   # Per-date test results
+if not result.passed:
+    print(result.details)
 ```
 
 **Parameters:**
@@ -331,7 +319,7 @@ print(result.summary_df)   # Per-date test results
 - `test_dates` (list[str], optional): Explicit dates (YYYY-MM-DD) to test in addition to random sample
 - `verbose` (bool, default=True): Print progress and summary
 
-**Returns:** `VerifyResult` with `.passed`, `.n_tests`, `.n_passed`, `.n_failed`, `.summary_df`, `.details`
+**Returns:** `VerifyResult` with `.passed`, `.n_tests`, `.n_passed`, `.n_failed`, `.summary_df`, `.details`. Detected bias sets `.passed` to `False`; it does not raise.
 
 ---
 
@@ -350,6 +338,10 @@ top_momentum = momentum.rank(axis=1, pct=True) > 0.7
 When using `fillna()` before ranking (e.g. to compute indicators like SLOPE), the filled values inflate the rank denominator and shift all percentiles. Use `valid=` to exclude them:
 
 ```python
+import talib
+from finlab import data
+
+close = data.get("price:收盤價")
 ratio = close / close.shift(5)
 # fillna(1) needed for SLOPE, but those cells shouldn't count in rank
 score = ratio.fillna(1).apply(lambda s: talib.LINEARREG_SLOPE(s, timeperiod=5))
@@ -407,8 +399,10 @@ sim(position, resample="M")
 
 ### Pattern 2: Backtest Within Date Range
 
+See [end_date](backtesting-reference.md#end_date-v2022) for the inclusive cutoff.
+
 ```python
-sim(position.loc['2020':'2023'], resample="M")
+sim(position.loc['2020':], resample="M", end_date='2023-12-31')
 ```
 
 ### Pattern 3: Optuna Parameter Optimization
@@ -468,43 +462,32 @@ sim(position, resample=rev.index)
 ### Pattern 6: Adjust Rebalance Offset
 
 ```python
-# Rebalance 1 week after period start
-sim(position, resample="M", resample_offset="1W")
+# Rebalance 7 days after each month-end
+sim(position, resample="M", resample_offset="7D")
 
-# Rebalance 1 month after quarter start
-sim(position, resample="Q", resample_offset="1M")
+# Rebalance 30 days after each quarter-end
+sim(position, resample="Q", resample_offset="30D")
 ```
+
+Use fixed-day offsets: `"1W"` snaps to the next Sunday, and `"1M"` raises `ValueError` in pandas 3.
 
 ---
 
 ## Error Handling
 
-### Error: `_ArrayMemoryError`
+### Error: `_ArrayMemoryError` / `requests.exceptions.ConnectionError`
 
-**Solution:** Reset kernel and try again.
-
-```python
-# Call this if you encounter _ArrayMemoryError
-resetKernel()
-```
-
-### Error: `requests.exceptions.ConnectionError`
-
-**Solution:** Reset kernel and retry.
-
-```python
-resetKernel()
-```
+**Solution:** Restart the Python kernel or process, then retry. In FinLab Studio, use the `resetKernel` tool; it is not a Python function.
 
 ### Error: 用量超限 (Quota Exceeded)
 
-**常見訊息:** `quota exceeded`, `daily limit reached`, `用量已達上限`
+**常見訊息:** `Usage exceed <N> MB/day`, `QuotaExceededError`
 
 **解決方案:**
 
 1. **等待重置** - UTC+8 早上 8 點會自動重置用量
 2. **升級方案** - 升級可獲得更多資料用量，詳見 https://www.finlab.finance/payment
-3. **減少用量** - 避免重複取得相同數據，將常用數據存入變數；使用 `data.universe()` 限制股票範圍
+3. **減少用量** - 避免重複取得相同數據，將常用數據存入變數
 
 ### Debugging Tips
 
@@ -520,7 +503,7 @@ resetKernel()
    print(condition.head())
 
    # Step 3: Select stocks
-   position = condition.is_largest(10)
+   position = close[condition].is_largest(10)
    print(position.head())
    ```
 
@@ -576,6 +559,7 @@ position = pb[position].is_smallest(10)
 
 # Backtest
 report = sim(position, resample="M", stop_loss=0.08, upload=False)
+report.to_html("value_momentum.html")
 print(f"Annual Return: {report.metrics.annual_return():.2%}")
 print(f"Sharpe Ratio: {report.metrics.sharpe_ratio():.2f}")
 print(f"Max Drawdown: {report.metrics.max_drawdown():.2%}")
@@ -602,11 +586,9 @@ strong_growth = (rev_growth > 20).sustain(3)
 position = rev_high & strong_growth
 position = rev_growth[position].is_largest(10)
 
-# Reindex to monthly revenue dates
-position_resampled = position.reindex(rev.index_str_to_date().index, method="ffill")
-
-# Backtest
-report = sim(position_resampled, upload=False)
+# Rebalance on monthly revenue releases
+report = sim(position, resample=rev, upload=False)
+report.to_html("revenue_growth.html")
 ```
 
 ---
