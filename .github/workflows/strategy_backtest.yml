@@ -1,0 +1,56 @@
+name: Strategy Backtest (manual)
+
+# 只能手動觸發：FinLab 長期回測所有策略，報告以 artifact 下載。
+# 不寫資料庫、不上傳 FinLab。
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: '回測起始日 YYYY-MM-DD'
+        required: false
+        default: '2018-01-01'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: strategy-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync
+
+      - name: Run backtest
+        env:
+          FINLAB_REFRESH_TOKEN: ${{ secrets.FINLAB_REFRESH_TOKEN }}
+          FINLAB_SESSION_ID: ${{ secrets.FINLAB_SESSION_ID }}
+          FINLAB_API_KEY: ${{ secrets.FINLAB_API_KEY }}
+          START: ${{ inputs.start }}
+        run: uv run python ETF/scripts/backtest_strategies.py --start "$START" --out backtest-output
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: strategy-backtest-${{ github.run_id }}
+          path: backtest-output/
+          retention-days: 30
+          if-no-files-found: warn
