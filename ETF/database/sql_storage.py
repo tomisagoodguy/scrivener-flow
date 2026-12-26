@@ -29,6 +29,26 @@ BARE_K_RETENTION_SQL = """
     )
 """
 
+# 超過 30 天沒更新的裸K快照＝該股已退出同步名單；頁面只讀仍在同步的股票，回到名單時會重新寫入
+BARE_K_STALE_RETENTION_SQL = """
+    DELETE FROM bare_k_snapshots WHERE date < CURRENT_DATE - INTERVAL '30 days'
+"""
+
+# 族群強勢個股：網站與 AI 報告只讀最新一天；策略命中列留 30 天（get_strategy_hit_stocks 回看 30 天），其餘留 7 天
+SECTOR_STOCKS_RETENTION_SQL = """
+    DELETE FROM sector_strength_stocks
+    WHERE date < CURRENT_DATE - INTERVAL '30 days'
+       OR (date < CURRENT_DATE - INTERVAL '7 days' AND is_strategy_hit IS NOT TRUE)
+"""
+
+# 投信動能未入選列只在最新一天被讀（持股查詢、共識 score>=70）；歷史查詢都只看 is_selected = true
+FUND_MOMENTUM_UNSELECTED_RETENTION_SQL = """
+    DELETE FROM strategy_signals
+    WHERE strategy_id = 'fund_momentum'
+      AND is_selected IS NOT TRUE
+      AND date < CURRENT_DATE - INTERVAL '7 days'
+"""
+
 # etf_holdings_snapshot 的個股屬性欄位：前端與 pipeline 只讀每支 ETF 最新 2 個 data_date
 # （selectDateWithFallback 會退到次新日），更舊日期清成 NULL 以節省空間；weight/shares 永久保留
 SNAPSHOT_ATTRIBUTE_COLUMNS: tuple[str, ...] = (
@@ -440,16 +460,16 @@ class SQLStorage:
                 sql_news = text("DELETE FROM etf_news WHERE pub_date < CURRENT_DATE - INTERVAL '5 days'")
                 res_news = conn.execute(sql_news)
 
-                # 7. 策略選股訊號（保留 30 天）
+                # 7. 策略選股訊號（保留 30 天；投信動能未入選列只留 7 天）
                 sql_strategy = text("DELETE FROM strategy_signals WHERE date < CURRENT_DATE - INTERVAL '30 days'")
                 res_strategy = conn.execute(sql_strategy)
+                res_fund_unselected = conn.execute(text(FUND_MOMENTUM_UNSELECTED_RETENTION_SQL))
 
-                # 8. 族群強勢分析（保留 30 天）
+                # 8. 族群強勢分析（族群保留 30 天；個股非命中列 7 天、命中列 30 天）
                 sql_sector = text("DELETE FROM sector_strength WHERE date < CURRENT_DATE - INTERVAL '30 days'")
                 res_sector = conn.execute(sql_sector)
 
-                sql_sector_stocks = text("DELETE FROM sector_strength_stocks WHERE date < CURRENT_DATE - INTERVAL '30 days'")
-                res_sector_stocks = conn.execute(sql_sector_stocks)
+                res_sector_stocks = conn.execute(text(SECTOR_STOCKS_RETENTION_SQL))
 
                 # 9. ETF 持股異動記錄（保留 180 天）
                 sql_diff_logs = text("DELETE FROM etf_diff_logs WHERE data_date < CURRENT_DATE - INTERVAL '180 days'")
@@ -467,8 +487,9 @@ class SQLStorage:
                 sql_inst_stock = text("DELETE FROM institutional_stock_daily WHERE data_date < CURRENT_DATE - INTERVAL '90 days'")
                 res_inst_stock = conn.execute(sql_inst_stock)
 
-                # 13. 裸K快照（每檔只留最新一列）
+                # 13. 裸K快照（每檔只留最新一列；30 天沒更新的整檔刪除）
                 res_bare_k = conn.execute(text(BARE_K_RETENTION_SQL))
+                res_bare_k_stale = conn.execute(text(BARE_K_STALE_RETENTION_SQL))
 
                 # 14. 股東分散統計（週資料，保留 2 年；讀取端只用最近幾期）
                 sql_equity = text("DELETE FROM equity_distribution_stats WHERE snapshot_date < CURRENT_DATE - INTERVAL '730 days'")
@@ -483,6 +504,7 @@ class SQLStorage:
                 logger.info(f"   - 營收數據已清理: {res_revenue.rowcount} 筆")
                 logger.info(f"   - ETF 新聞已清理: {res_news.rowcount} 筆")
                 logger.info(f"   - 策略選股訊號已清理: {res_strategy.rowcount} 筆")
+                logger.info(f"   - 投信動能未入選列已清理: {res_fund_unselected.rowcount} 筆")
                 logger.info(f"   - 族群強勢已清理: {res_sector.rowcount} 筆")
                 logger.info(f"   - 族群強勢個股已清理: {res_sector_stocks.rowcount} 筆")
                 logger.info(f"   - ETF 持股異動已清理: {res_diff_logs.rowcount} 筆")
@@ -490,6 +512,7 @@ class SQLStorage:
                 logger.info(f"   - ETF 共識持股已清理: {res_overlap.rowcount} 筆")
                 logger.info(f"   - 個股法人日淨額已清理: {res_inst_stock.rowcount} 筆")
                 logger.info(f"   - 裸K快照已清理: {res_bare_k.rowcount} 筆")
+                logger.info(f"   - 裸K過期快照已清理: {res_bare_k_stale.rowcount} 筆")
                 logger.info(f"   - 股東分散統計已清理: {res_equity.rowcount} 筆")
 
         except Exception as e:
