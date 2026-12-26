@@ -1,6 +1,7 @@
 export const revalidate = 3600;
 
 import { unstable_cache } from 'next/cache';
+import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { getPublicClient } from '@/lib/supabase/service';
 import { ETF_REGISTRY, ETF_CODES } from '@/lib/investment/etfRegistry';
 import { ArrowLeftIcon, HistoryIcon } from 'lucide-react';
@@ -8,6 +9,12 @@ import Link from 'next/link';
 import { HistoryTabs } from '@/components/features/investment/HistoryTabs';
 import { aggregateOverlapTrend, fetchOverlapRows } from '@/lib/investment/overlapTrend';
 import { fetchWeightHistory } from '@/lib/investment/weightHistoryData';
+import {
+    LATEST_DATE_CONCURRENCY,
+    loadHistoryPageData,
+    mapWithConcurrency,
+    retryOnStatementTimeout,
+} from '@/lib/investment/historyPageData';
 
 // ── 資料層 ────────────────────────────────────────────────────────────────────
 
@@ -26,8 +33,9 @@ function windowStart(): string {
 const fetchLatestHoldings = unstable_cache(
     async (): Promise<WeightHistoryRow[]> => {
         const supabase = getPublicClient();
-        const latestDates = await Promise.all(
-            ETF_CODES.map(async etfCode => {
+        // 限制並行並在逾時時重試：19 支同時查詢會在 DB 忙時互相拖慢，超過 anon 的 3 秒上限
+        const latestDates = await mapWithConcurrency(ETF_CODES, LATEST_DATE_CONCURRENCY, etfCode =>
+            retryOnStatementTimeout(async () => {
                 const { data, error } = await supabase
                     .from('etf_holdings_snapshot')
                     .select('data_date')
@@ -48,7 +56,9 @@ const fetchLatestHoldings = unstable_cache(
         }
         const groups = await Promise.all(
             [...etfsByDate].map(([date, etfCodes]) =>
-                fetchWeightHistory<WeightHistoryRow>(supabase, { etfCodes, fromDate: date }, WEIGHT_COLUMNS),
+                retryOnStatementTimeout(() =>
+                    fetchWeightHistory<WeightHistoryRow>(supabase, { etfCodes, fromDate: date }, WEIGHT_COLUMNS),
+                ),
             ),
         );
         return groups.flat();
@@ -59,22 +69,26 @@ const fetchLatestHoldings = unstable_cache(
 
 /** 近 90 天市場交易日數（以基準股收盤價筆數計） */
 const fetchTradingDayCount = unstable_cache(
-    async (): Promise<number> => {
-        const { count, error } = await getPublicClient()
-            .from('stock_prices_daily')
-            .select('data_date', { count: 'exact', head: true })
-            .eq('stock_code', TRADING_DAY_REFERENCE_STOCK)
-            .gte('data_date', windowStart());
-        if (error) throw new Error(`stock_prices_daily: ${error.message}`);
-        return count ?? 0;
-    },
+    async (): Promise<number> =>
+        retryOnStatementTimeout(async () => {
+            const { count, error } = await getPublicClient()
+                .from('stock_prices_daily')
+                .select('data_date', { count: 'exact', head: true })
+                .eq('stock_code', TRADING_DAY_REFERENCE_STOCK)
+                .gte('data_date', windowStart());
+            if (error) throw new Error(`stock_prices_daily: ${error.message}`);
+            return count ?? 0;
+        }),
     ['trading-day-count-v1'],
     { revalidate: 3600 },
 );
 
 /** 跨 ETF 共識比例趨勢：以 7 天視窗讀完 etf_stock_overlap 近 90 天後聚合（見 overlapTrend.ts） */
 const fetchOverlapTrend = unstable_cache(
-    async () => aggregateOverlapTrend(await fetchOverlapRows(getPublicClient(), windowStart())),
+    async () =>
+        aggregateOverlapTrend(
+            await retryOnStatementTimeout(() => fetchOverlapRows(getPublicClient(), windowStart())),
+        ),
     ['overlap-trend-v2'],
     { revalidate: 3600 },
 );
@@ -82,11 +96,18 @@ const fetchOverlapTrend = unstable_cache(
 // ── 頁面 ──────────────────────────────────────────────────────────────────────
 
 export default async function InvestmentHistoryPage() {
-    const [latestHoldings, overlapTrend, totalDates] = await Promise.all([
-        fetchLatestHoldings(),
-        fetchOverlapTrend(),
-        fetchTradingDayCount(),
-    ]);
+    // build 時查詢失敗不擋部署：先以空資料產出，revalidate（1 小時）時補上；執行期失敗則沿用上一版頁面
+    const { latestHoldings, overlapTrend, totalDates, unavailable } = await loadHistoryPageData(
+        {
+            latestHoldings: fetchLatestHoldings,
+            overlapTrend: fetchOverlapTrend,
+            totalDates: fetchTradingDayCount,
+        },
+        {
+            isBuild: process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD,
+            onFallback: error => console.warn('[investment/history] build 時資料載入失敗，先以空資料產出：', error),
+        },
+    );
 
     // 股票清單：依最新一日持有 ETF 家數降序，同數依代碼升冪
     const holders = new Map<string, { name: string; etfs: Set<string> }>();
@@ -134,6 +155,12 @@ export default async function InvestmentHistoryPage() {
                     ))}
                 </div>
             </div>
+
+            {unavailable && (
+                <p className="text-sm rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                    持倉資料暫時無法載入，頁面會在一小時內自動更新。
+                </p>
+            )}
 
             <HistoryTabs
                 latestHoldings={latestHoldings}
