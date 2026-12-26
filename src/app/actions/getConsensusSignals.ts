@@ -1,5 +1,6 @@
 'use server';
 
+import { unstable_cache } from 'next/cache';
 import { getAnonReadClient } from '@/lib/supabase/service';
 import type { ConsensusSignal } from '@/types';
 
@@ -28,27 +29,30 @@ interface StockInfoRow {
     name_short: string | null;
 }
 
-export async function getConsensusSignals(): Promise<{ signals: ConsensusSignal[]; date: string | null }> {
+interface ConsensusResult {
+    signals: ConsensusSignal[];
+    date: string | null;
+}
+
+// 投資總覽、族群、策略、共識訊號頁都會呼叫；資料每日更新，快取 1 小時，避免每次瀏覽都重抓全表 stock_basic_info 再重算。
+// 查詢出錯時丟錯（unstable_cache 不快取丟錯的結果），外層回傳空結果，與原本行為一致。
+async function computeConsensusSignals(): Promise<ConsensusResult> {
     const supabase = getAnonReadClient();
 
-    const { data: latestRow } = await supabase
+    const { data: latestRow, error: latestError } = await supabase
         .from('strategy_signals')
         .select('date')
         .eq('strategy_id', FUND_STRATEGY_ID)
         .order('date', { ascending: false })
         .limit(1)
-        .single();
+        .maybeSingle();
 
+    if (latestError) throw new Error(`strategy_signals latest: ${latestError.message}`);
     if (!latestRow) return { signals: [], date: null };
 
     const targetDate = (latestRow as unknown as { date: string }).date;
 
-    const [
-        { data: fundRows },
-        { data: quantRows },
-        { data: diffRows },
-        { data: infoRows },
-    ] = await Promise.all([
+    const [fundRes, quantRes, diffRes, infoRes] = await Promise.all([
         supabase
             .from('strategy_signals')
             .select('stock_id, score, conditions')
@@ -69,6 +73,13 @@ export async function getConsensusSignals(): Promise<{ signals: ConsensusSignal[
             .from('stock_basic_info')
             .select('stock_code, name_short'),
     ]);
+
+    const failed = [fundRes, quantRes, diffRes, infoRes].find((r) => r.error);
+    if (failed?.error) throw new Error(`consensus query: ${failed.error.message}`);
+    const fundRows = fundRes.data;
+    const quantRows = quantRes.data;
+    const diffRows = diffRes.data;
+    const infoRows = infoRes.data;
 
     // ETF 加碼：stock_code → etf_code[]
     const etfMap = new Map<string, string[]>();
@@ -133,4 +144,17 @@ export async function getConsensusSignals(): Promise<{ signals: ConsensusSignal[
     );
 
     return { signals: result, date: targetDate };
+}
+
+const getCachedConsensusSignals = unstable_cache(computeConsensusSignals, ['consensus-signals-v1'], {
+    revalidate: 3600,
+});
+
+export async function getConsensusSignals(): Promise<ConsensusResult> {
+    try {
+        return await getCachedConsensusSignals();
+    } catch (err) {
+        console.error('[getConsensusSignals]', err);
+        return { signals: [], date: null };
+    }
 }
