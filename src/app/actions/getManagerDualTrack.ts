@@ -1,6 +1,16 @@
 'use server';
 
-import { createClient } from '@/lib/supabase/server';
+import { unstable_cache } from 'next/cache';
+import { getAnonReadClient } from '@/lib/supabase/service';
+
+// 公開讀取的資料表（RLS public SELECT），改用不讀 cookies 的 anon client 並以 unstable_cache 快取 1 小時，
+// 避免每次開「經理人視角」都重算（Vercel Fluid Active CPU）。查詢出錯時丟錯，不快取不完整結果。
+const MANAGER_CACHE_SECONDS = 3600;
+
+function must<T>(res: { data: T | null; error: { message: string } | null }, label: string): T | null {
+    if (res.error) throw new Error(`${label}: ${res.error.message}`);
+    return res.data;
+}
 
 // ── 型別 ──────────────────────────────────────────────────────────────────
 
@@ -115,14 +125,17 @@ function getCurrentYm(): string {
 
 // ── 經理人清單 ────────────────────────────────────────────────────────────
 
-export async function getManagers(): Promise<ManagerInfo[]> {
-    const supabase = await createClient();
+async function computeManagers(): Promise<ManagerInfo[]> {
+    const supabase = getAnonReadClient();
 
-    const { data } = await supabase
-        .from('fund_manager_map')
-        .select('manager, etf_code, fund_short, type')
-        .is('valid_to', null)
-        .order('manager', { ascending: true });
+    const data = must(
+        await supabase
+            .from('fund_manager_map')
+            .select('manager, etf_code, fund_short, type')
+            .is('valid_to', null)
+            .order('manager', { ascending: true }),
+        'fund_manager_map',
+    );
 
     const rows = (data ?? []) as FundManagerMapRow[];
 
@@ -145,13 +158,23 @@ export async function getManagers(): Promise<ManagerInfo[]> {
     return Array.from(byManager.values());
 }
 
+const getCachedManagers = unstable_cache(computeManagers, ['manager-list-v1'], {
+    revalidate: MANAGER_CACHE_SECONDS,
+});
+
+export async function getManagers(): Promise<ManagerInfo[]> {
+    try {
+        return await getCachedManagers();
+    } catch (err) {
+        console.error('[getManagers]', err);
+        return [];
+    }
+}
+
 // ── 經理人雙軌對照 ────────────────────────────────────────────────────────
 
-export async function getManagerDualTrack(manager: string): Promise<ManagerDualTrackResult> {
-    const supabase = await createClient();
-    const currentYm = getCurrentYm();
-
-    const empty: ManagerDualTrackResult = {
+function emptyDualTrack(manager: string): ManagerDualTrackResult {
+    return {
         manager,
         etfCodes: [],
         fundShorts: [],
@@ -159,16 +182,25 @@ export async function getManagerDualTrack(manager: string): Promise<ManagerDualT
         etfDataDate: null,
         fundHoldings: [],
         fundYm: null,
-        currentYm,
+        currentYm: getCurrentYm(),
         gapTable: [],
         signals: [],
     };
+}
 
-    const { data: mapData } = await supabase
-        .from('fund_manager_map')
-        .select('manager, etf_code, fund_short, type')
-        .eq('manager', manager)
-        .is('valid_to', null);
+async function computeManagerDualTrack(manager: string): Promise<ManagerDualTrackResult> {
+    const supabase = getAnonReadClient();
+    const currentYm = getCurrentYm();
+    const empty = emptyDualTrack(manager);
+
+    const mapData = must(
+        await supabase
+            .from('fund_manager_map')
+            .select('manager, etf_code, fund_short, type')
+            .eq('manager', manager)
+            .is('valid_to', null),
+        'fund_manager_map',
+    );
 
     const mapRows = (mapData ?? []) as FundManagerMapRow[];
     if (mapRows.length === 0) return empty;
@@ -183,22 +215,28 @@ export async function getManagerDualTrack(manager: string): Promise<ManagerDualT
     let etfDataDate: string | null = null;
 
     if (etfCodes.length > 0) {
-        const { data: dateRows } = await supabase
-            .from('etf_holdings_snapshot')
-            .select('data_date')
-            .in('etf_code', etfCodes)
-            .order('data_date', { ascending: false })
-            .limit(1);
+        const dateRows = must(
+            await supabase
+                .from('etf_holdings_snapshot')
+                .select('data_date')
+                .in('etf_code', etfCodes)
+                .order('data_date', { ascending: false })
+                .limit(1),
+            'etf_holdings_snapshot date',
+        );
 
         etfDataDate = (dateRows?.[0] as { data_date: string } | undefined)?.data_date ?? null;
 
         if (etfDataDate) {
-            const { data: holdingRows } = await supabase
-                .from('etf_holdings_snapshot')
-                .select('etf_code, stock_code, stock_name, weight, data_date')
-                .in('etf_code', etfCodes)
-                .eq('data_date', etfDataDate)
-                .order('weight', { ascending: false });
+            const holdingRows = must(
+                await supabase
+                    .from('etf_holdings_snapshot')
+                    .select('etf_code, stock_code, stock_name, weight, data_date')
+                    .in('etf_code', etfCodes)
+                    .eq('data_date', etfDataDate)
+                    .order('weight', { ascending: false }),
+                'etf_holdings_snapshot',
+            );
 
             const typedHoldings = (holdingRows ?? []) as EtfHoldingsSnapshotRow[];
             for (const code of etfCodes) {
@@ -224,21 +262,27 @@ export async function getManagerDualTrack(manager: string): Promise<ManagerDualT
     let fundYm: string | null = null;
 
     if (fundShorts.length > 0) {
-        const { data: ymRows } = await supabase
-            .from('fund_holdings_monthly')
-            .select('ym')
-            .in('fund_short', fundShorts)
-            .order('ym', { ascending: false })
-            .limit(1);
+        const ymRows = must(
+            await supabase
+                .from('fund_holdings_monthly')
+                .select('ym')
+                .in('fund_short', fundShorts)
+                .order('ym', { ascending: false })
+                .limit(1),
+            'fund_holdings_monthly ym',
+        );
 
         fundYm = (ymRows?.[0] as { ym: string } | undefined)?.ym ?? null;
 
         if (fundYm) {
-            const { data: fundRows } = await supabase
-                .from('fund_holdings_monthly')
-                .select('fund_short, ym, stock_code, stock_name, rank, pct, source')
-                .in('fund_short', fundShorts)
-                .eq('ym', fundYm);
+            const fundRows = must(
+                await supabase
+                    .from('fund_holdings_monthly')
+                    .select('fund_short, ym, stock_code, stock_name, rank, pct, source')
+                    .in('fund_short', fundShorts)
+                    .eq('ym', fundYm),
+                'fund_holdings_monthly',
+            );
 
             const typedFundRows = (fundRows ?? []) as FundHoldingsMonthlyRow[];
 
@@ -287,22 +331,28 @@ export async function getManagerDualTrack(manager: string): Promise<ManagerDualT
     // ── 近 3 期 fund_signals（與此經理人基金有交集）─────────────────────
     let signals: DualTrackSignalItem[] = [];
 
-    const { data: periodRows } = await supabase
-        .from('fund_signals')
-        .select('period')
-        .order('period', { ascending: false })
-        .limit(200);
+    const periodRows = must(
+        await supabase
+            .from('fund_signals')
+            .select('period')
+            .order('period', { ascending: false })
+            .limit(200),
+        'fund_signals periods',
+    );
 
     const periods = Array.from(
         new Set(((periodRows ?? []) as { period: string }[]).map((r) => r.period)),
     ).slice(0, 3);
 
     if (periods.length > 0) {
-        const { data: signalRows } = await supabase
-            .from('fund_signals')
-            .select('id, signal_type, stock_code, period, strength, fund_names, metadata')
-            .in('period', periods)
-            .order('period', { ascending: false });
+        const signalRows = must(
+            await supabase
+                .from('fund_signals')
+                .select('id, signal_type, stock_code, period, strength, fund_names, metadata')
+                .in('period', periods)
+                .order('period', { ascending: false }),
+            'fund_signals',
+        );
 
         const fundShortSet = new Set(fundShorts);
         const typedSignalRows = (signalRows ?? []) as FundSignalRow[];
@@ -332,4 +382,17 @@ export async function getManagerDualTrack(manager: string): Promise<ManagerDualT
         gapTable,
         signals,
     };
+}
+
+const getCachedManagerDualTrack = unstable_cache(computeManagerDualTrack, ['manager-dual-track-v1'], {
+    revalidate: MANAGER_CACHE_SECONDS,
+});
+
+export async function getManagerDualTrack(manager: string): Promise<ManagerDualTrackResult> {
+    try {
+        return await getCachedManagerDualTrack(manager);
+    } catch (err) {
+        console.error('[getManagerDualTrack]', err);
+        return emptyDualTrack(manager);
+    }
 }

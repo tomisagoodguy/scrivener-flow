@@ -10,8 +10,12 @@
  */
 
 const mockFrom = jest.fn();
-jest.mock('@/lib/supabase/server', () => ({
-    createClient: async () => ({ from: mockFrom }),
+jest.mock('@/lib/supabase/service', () => ({
+    getAnonReadClient: () => ({ from: mockFrom }),
+}));
+// unstable_cache 直接執行包裝函式（不快取）
+jest.mock('next/cache', () => ({
+    unstable_cache: (fn: (...args: unknown[]) => unknown) => fn,
 }));
 
 import { getManagers, getManagerDualTrack } from '../getManagerDualTrack';
@@ -242,5 +246,34 @@ describe('getManagerDualTrack', () => {
 
         expect(result.fundHoldings).toEqual([]);
         expect(result.fundYm).toBeNull();
+    });
+});
+
+describe('查詢出錯（快取不可存入不完整結果）', () => {
+    beforeEach(() => mockFrom.mockReset());
+
+    function makeErrorBuilder() {
+        const builder: Record<string, unknown> = {};
+        ['select', 'eq', 'is', 'in', 'order', 'limit'].forEach((m) => {
+            builder[m] = jest.fn(() => builder);
+        });
+        builder.then = (onF: (v: unknown) => unknown, onR?: (e: unknown) => unknown) =>
+            Promise.resolve({ data: null, error: { message: 'statement timeout' } }).then(onF, onR);
+        return builder;
+    }
+
+    it('getManagers 查詢失敗時回傳空陣列，不丟錯', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockFrom.mockImplementation(() => makeErrorBuilder());
+        await expect(getManagers()).resolves.toEqual([]);
+    });
+
+    it('getManagerDualTrack 查詢失敗時回傳空結果，不丟錯', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockFrom.mockImplementation(() => makeErrorBuilder());
+        const res = await getManagerDualTrack('王小明');
+        expect(res.manager).toBe('王小明');
+        expect(res.etfHoldings).toEqual([]);
+        expect(res.signals).toEqual([]);
     });
 });
